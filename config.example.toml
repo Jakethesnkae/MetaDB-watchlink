@@ -1,0 +1,43 @@
+# MetaDB Watchlink settings. Copy to config/config.toml and fill in.
+# Any value can come from the environment instead: metadb_api_key = "${JAKE_METADB_KEY}"
+
+# The Watchlink server that logs plays on MetaDB.
+watchlink_url = "https://watchlink.metadb.net"
+
+# How often to check for new plays after the first import.
+interval_minutes = 5
+
+# true: only show what would be sent. Also: docker compose run --rm watchlink --once --dry-run
+dry_run = false
+
+# One profile per person. Each sends to that person's MetaDB account.
+[[profiles]]
+name = "jake"
+metadb_api_key = "mdb_..."   # MetaDB → Settings → API keys
+
+# What to import the first time: "all", "none" (only new plays from now on), or a date like "2025-01-01".
+import = "all"
+
+  [[profiles.sources]]
+  type = "plex"
+  url = "http://192.168.1.10:32400"
+  token = "..."              # your X-Plex-Token
+  # account_id = 1           # whose plays: 1 is the server's owner; others are listed at <url>/accounts
+
+  [[profiles.sources]]
+  type = "jellyfin"          # or "emby", or "silo"
+  url = "http://192.168.1.10:8096"
+  api_key = "..."            # Dashboard → API Keys
+  user = "jake"              # your user name on that server
+
+# Another person on the same servers:
+# [[profiles]]
+# name = "sam"
+# metadb_api_key = "${SAM_METADB_KEY}"
+# import = "none"
+#
+#   [[profiles.sources]]
+#   type = "plex"
+#   url = "http://192.168.1.10:32400"
+#   token = "..."
+#   account_id = 2

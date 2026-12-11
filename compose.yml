@@ -1,0 +1,12 @@
+# The bot, for your homelab: next to Plex, Emby, Jellyfin or Silo.
+#   mkdir config && cp config.example.toml config/config.toml   # then fill it in
+#   docker compose run --rm watchlink --once --dry-run           # see what it would send
+#   docker compose up -d                                         # import, then keep syncing
+services:
+  watchlink:
+    image: ghcr.io/jakethesnkae/metadb-watchlink:latest
+    build: .
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}" # the owner of ./config, so the bot can save where it's up to
+    volumes:
+      - ./config:/config
