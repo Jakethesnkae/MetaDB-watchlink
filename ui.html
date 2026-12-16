@@ -96,6 +96,8 @@
   .bar i { display: block; height: 100%; background: var(--accent); }
   .head { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
   .head h2 { margin: 0; }
+  .setup { border-color: rgba(246, 178, 60, .55); }
+  .setup h2 { color: #f6b23c; }
   [hidden] { display: none !important; }
 
   @media (max-width: 900px) {
@@ -150,6 +152,11 @@
 
   <main>
     <section data-page="dashboard">
+      <div class="panel setup" id="setup" hidden>
+        <h2>Finish setting up</h2>
+        <p id="setup-how" style="margin-top:0"></p>
+        <pre class="logs" id="setup-problems"></pre>
+      </div>
       <div class="stats">
         <div class="stat"><span>Logged</span><b id="n-logged" class="logged">0</b></div>
         <div class="stat"><span>Not counted</span><b id="n-not_counted" class="not_counted">0</b></div>
@@ -266,6 +273,13 @@ function renderStatus() {
   $("state").classList.toggle("live", !!s.syncing);
   $("n-next").textContent = s.syncing ? "now" : s.next_sync ? ago(s.next_sync) : "–";
   $("dry").hidden = !s.dry_run;
+  $("setup").hidden = !s.setup;
+  if (s.setup) {
+    $("setup-how").replaceChildren(...(s.editable
+      ? ["Fill in config.toml under ", h("a", { href: "#settings" }, "Settings"), ". Syncing starts as soon as it's valid. What's missing:"]
+      : ["Fill in config.toml in the bot's config folder (on Unraid: appdata/metadb-watchlink), or set a web UI password to do it here. Syncing starts as soon as it's valid. What's missing:"]));
+    $("setup-problems").textContent = s.setup;
+  }
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url;
   for (const id of ["sync", "preview", "m-add"]) {
     $(id).disabled = !s.editable || (id !== "m-add" && !!s.syncing);

@@ -11,6 +11,7 @@ config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what w
 import json
 import os
 import re
+import shutil
 import sys
 import threading
 import time
@@ -479,19 +480,65 @@ def run_pass(cfg, state, dry_run):
         save_library()
 
 
+def drop_root():
+    """Started as root with PUID set (Unraid's way): give the config folder to that user, then stop being root."""
+    if os.getuid() != 0 or not os.environ.get("PUID"):
+        return
+    uid = int(os.environ["PUID"])
+    gid = int(os.environ.get("PGID") or uid)
+    folder = os.path.dirname(CONFIG)
+    os.makedirs(folder, exist_ok=True)
+    for root, dirs, files in os.walk(folder):
+        for path in [root] + [os.path.join(root, n) for n in dirs + files]:
+            os.chown(path, uid, gid)
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+
+
+def first_config():
+    """The config, or what's wrong with it. On the very first start a starter config.toml is written."""
+    if not os.path.exists(CONFIG):
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.toml"), CONFIG)
+        log(f"First start: wrote a starter {CONFIG}.")
+    try:
+        return load_config(CONFIG)
+    except SystemExit as e:
+        return str(e)
+    except ValueError as e:  # TOML syntax
+        return f"{CONFIG} isn't valid TOML: {e}"
+
+
 def main(argv):
-    CURRENT["cfg"] = cfg = load_config(CONFIG)
+    drop_root()
+    cfg = first_config()
+    if isinstance(cfg, str) and "--once" in argv:
+        raise SystemExit(cfg)
     state = load_state()
     load_events()
     load_library()
-    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if cfg.get("dry_run") else ""))
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
     sys.modules.setdefault("bot", sys.modules[__name__])  # ui.py's `import bot` must be this module, not a second copy
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import ui  # the web UI, on its own thread
 
-    ui.start(cfg)
+    CURRENT["cfg"] = cfg if isinstance(cfg, dict) else {"watchlink_url": "", "profiles": [], "setup": cfg,
+                                                         "ui_port": int(os.environ.get("WATCHLINK_UI_PORT") or 8091)}
+    ui.start(CURRENT["cfg"])
+    seen = None
+    while CURRENT["cfg"].get("setup"):  # not usable yet: wait for it to be fixed, in the web UI or in the file
+        if seen != CURRENT["cfg"]["setup"]:
+            seen = CURRENT["cfg"]["setup"]
+            log(f"{seen}\nWaiting for config.toml: fill it in under Settings in the web UI (needs WATCHLINK_UI_PASSWORD), "
+                "or edit the file. Syncing starts as soon as it's valid.")
+        WAKE.wait(10)
+        WAKE.clear()
+        if CURRENT["cfg"].get("setup"):
+            found = first_config()
+            CURRENT["cfg"] = found if isinstance(found, dict) else {**CURRENT["cfg"], "setup": found}
+    cfg = CURRENT["cfg"]
+    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if cfg.get("dry_run") else ""))
     while True:
         cfg = CURRENT["cfg"]
         preview, PENDING["preview"] = PENDING["preview"], False

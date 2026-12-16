@@ -69,7 +69,7 @@ MetaDB's season lists, episode orders and search results are kept for 6 hours, s
    ```bash
    git clone https://github.com/Jakethesnkae/MetaDB-watchlink.git && cd MetaDB-watchlink
    mkdir config && cp config.example.toml config/config.toml
-   nano config/config.toml
+   nano config/config.toml   # or start it and fill it in under Settings in the web UI
    ```
 
 3. See what it would send, then start it:
@@ -80,7 +80,21 @@ MetaDB's season lists, episode orders and search results are kept for 6 hours, s
    docker compose logs -f
    ```
 
-The container runs as user `1000:1000`. If `./config` belongs to someone else, set `PUID` and `PGID` (for example in a `.env` file next to `compose.yml`). The bot saves its place in `config/state.json`. Delete that file to import again from the start (already-logged plays change nothing).
+The container runs as user `1000:1000`. If `./config` belongs to someone else, set `PUID` and `PGID` (for example in a `.env` file next to `compose.yml`). On the first start it writes a starter `config/config.toml` if there's none and waits until it's filled in, in the web UI or in the file. The bot saves its place in `config/state.json`. Delete that file to import again from the start (already-logged plays change nothing).
+
+### Unraid
+
+1. Add the template. In Unraid's terminal:
+
+   ```bash
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-MetaDB-Watchlink.xml \
+     https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/unraid/metadb-watchlink.xml
+   ```
+
+2. **Docker → Add Container**, pick **MetaDB-Watchlink** under Template, set a **Web UI password**, and **Apply**.
+3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, fill in your MetaDB API key and your media servers, and **Save**. Syncing starts straight away, no restart needed.
+
+Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead; the bot picks it up within a few seconds.
 
 ### Web UI
 

@@ -43,7 +43,7 @@ def status():
         profiles.append({"name": p["name"], "import": str(p.get("import", "all")), "sources": rows})
     return {**out, "profiles": profiles, "dry_run": bool(cfg.get("dry_run")), "interval_minutes": int(cfg.get("interval_minutes", 5)),
             "watchlink_url": cfg["watchlink_url"], "metadb_url": str(cfg.get("metadb_url", "https://metadb.net")).rstrip("/"),
-            "editable": bool(password()), "version": bot.VERSION}
+            "editable": bool(password()), "version": bot.VERSION, "setup": cfg.get("setup")}
 
 
 def save_matches(matches):
@@ -80,6 +80,7 @@ def save_config(text):
         return f"config.toml isn't valid TOML: {e}"
     os.replace(tmp, bot.CONFIG)
     bot.CURRENT["cfg"] = cfg
+    bot.WAKE.set()  # sync with it now (and leave first-start setup)
     return None
 
 

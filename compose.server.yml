@@ -11,6 +11,7 @@ services:
     image: ghcr.io/jakethesnkae/metadb-watchlink:latest
     build: .
     entrypoint: ["python", "-u", "server.py"]
+    user: "65534:65534" # it writes nothing locally
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://metadb:${POSTGRES_PASSWORD:?Run with --env-file pointing at MetaDB's deploy/.env}@db:5432/metadb
