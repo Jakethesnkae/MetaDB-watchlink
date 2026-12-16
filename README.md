@@ -6,6 +6,7 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 - **History import** on the first run: everything, from a date, or nothing
 - **Keeps syncing** new plays every few minutes after that
 - **Several people**: one profile per person, each to their own MetaDB account
+- **Anime matching**: AniDB and TheTVDB numbering turned into TMDB's seasons with [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings)
 - **Dry run** to see what would be sent before anything is
 - **Docker**, set up with one config file
 
@@ -25,6 +26,19 @@ How a play counts on MetaDB:
 - **The last episode marks a show Completed**, and a movie is Completed when watched.
 - **A watched title leaves your watchlist**, as on the site.
 - **Imported plays keep their dates**, so an import doesn't flood this week's "Most watched".
+
+## Anime
+
+MetaDB counts a show's episodes by TMDB's seasons, but media servers often number anime another way: AniDB lists every season as its own entry numbered from 1 (Plex's HAMA agent, the Jellyfin AniDB plugin), and TheTVDB (Sonarr, most file names) splits seasons differently from TMDB. So with each play the bot says how the server numbered it:
+
+| Server | Numbering it sends, first choice first |
+| --- | --- |
+| Plex | The episode order the show or its library is set to ("TheMovieDB" or "TheTVDB"), then AniDB (HAMA), TheTVDB, TMDB |
+| Emby, Jellyfin, Silo | `numbering` from the config if set, then AniDB, TheTVDB, TMDB |
+
+The server looks those up in [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (MIT; over 250,000 entries, updated daily) and logs the matching TMDB season and episode: AniDB entry "Season 2", episode 3 becomes TMDB S02E03. Specials that TMDB counts as regular episodes are counted, and an episode the mappings say has no TMDB counterpart is skipped. Titles the mappings don't cover (most non-anime) keep the numbering they came with.
+
+The server fetches the mappings when it starts and once a day (`MAPPINGS_URL`; set it empty to turn this off). Until the first fetch finishes, plays keep the numbering they came with. A wrong match is best fixed upstream, in AniBridge's [mappings.edits.yaml](https://github.com/anibridge/anibridge-mappings/blob/main/mappings.edits.yaml), so everyone gets it.
 
 ## Set up the bot (homelab)
 
@@ -75,7 +89,7 @@ import = "all"            # "all", "none", or a date like "2025-01-01"
 | Server | What it needs |
 | --- | --- |
 | Plex | `token`: your [X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/). `account_id`: whose plays to send. It defaults to `1`, the server's owner; the others are listed at `http://<server>:32400/accounts?X-Plex-Token=<token>`. |
-| Emby, Jellyfin | `api_key`: an admin API key (Dashboard → API Keys). `user`: your user name on that server. |
+| Emby, Jellyfin | `api_key`: an admin API key (Dashboard → API Keys). `user`: your user name on that server. `numbering` (optional): `anidb`, `tvdb` or `tmdb`, how your anime files are numbered (see "Anime"). |
 | Silo | Same as Jellyfin: Silo speaks Jellyfin's API. `api_key` comes from Silo's admin settings. |
 
 ## Set up the server (MetaDB's host)
@@ -100,10 +114,10 @@ The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `l
 ```
 POST /api/watched/{movie|tv}/{id}
 Authorization: Bearer <MetaDB API key>
-{"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z"}
+{"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "numbering": ["anidb:123:R"]}
 ```
 
-`{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
+`numbering` (optional, up to 5, first choice first) says how `season` and `episode` are numbered, as AniBridge descriptors: `anidb:<id>:R` (regular episodes) or `:S` (specials), `tvdb_show:<id>:s<season>`, `tmdb_show:<id>:s<season>`. Movies can send `anidb:<id>:R`. `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
 
 ## Tests
 
@@ -119,5 +133,6 @@ The end-to-end test runs the bot against fake Plex and Jellyfin servers, through
 
 - **Ratings and reviews** from your media server aren't sent.
 - **Removing a play** on your media server doesn't remove it on MetaDB.
-- **Anime with absolute numbering** (one long season on your server, several on TMDB) counts by the season numbers your server reports, so it can land on the wrong episode.
+- **Anime the mappings don't cover** keeps your server's numbering, so it can land on the wrong TMDB episode.
+- **Shoko** series ids aren't used yet (only AniDB ids that Plex or Jellyfin show).
 - **Items deleted from Plex** keep their plays, but Plex no longer has their ids, so those plays are skipped.

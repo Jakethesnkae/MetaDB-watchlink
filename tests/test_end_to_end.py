@@ -44,6 +44,8 @@ SHOW = {"tmdb_id": 1399, "name": "Game of Thrones", "poster_path": "/got.jpg", "
 MOVIE = {"tmdb_id": 550, "title": "Fight Club", "poster_path": "/fc.jpg", "release_date": "1999-10-15", "runtime": 139}
 
 PLEX_HISTORY = [  # newest first, as asked for
+    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 0, "index": 1, "viewedAt": 1735849000},
+    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 1, "index": 3, "viewedAt": 1735848500},
     {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 2, "index": 2, "viewedAt": 1735848000},
     {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 0, "index": 1, "viewedAt": 1735840000},
     {"type": "movie", "ratingKey": "99", "title": "Deleted Movie", "viewedAt": 1735800000},
@@ -73,7 +75,11 @@ class Fakes(BaseHTTPRequestHandler):
             start, size = int(q["X-Plex-Container-Start"]), int(q["X-Plex-Container-Size"])
             return self.json(200, {"MediaContainer": {"Metadata": PLEX_HISTORY[start:start + size]}})
         if p == "/library/metadata/10":
-            return self.json(200, {"MediaContainer": {"Metadata": [{"Guid": [{"id": "tvdb://121361"}, {"id": "tmdb://1399"}]}]}})
+            return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 1, "Guid": [{"id": "tvdb://121361"}, {"id": "tmdb://1399"}]}]}})
+        if p == "/library/metadata/20":  # the legacy HAMA agent: AniDB numbering, one AniDB entry per season
+            return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 2, "guid": "com.plexapp.agents.hama://anidb-5?lang=en"}]}})
+        if p.startswith("/library/sections/"):
+            return self.json(200, {"MediaContainer": {"Setting": [{"id": "showOrdering", "value": "tvdbAiring"}]}})
         if p.startswith("/library/metadata/"):
             return self.json(404, {})
         if p == "/Users":
@@ -121,6 +127,8 @@ class EndToEnd(unittest.TestCase):
         server.DATABASE_URL, server.METADB_API_URL = DB, cls.fakes
         cls.watchlink, cls.watchlink_httpd = serve(server.Handler)
         server.Handler.log_message = lambda *a: None
+        server.load_mappings(json.dumps({"anidb:5:R": {"tmdb_show:1399:s2": {"1-10": "1-10"}},
+                                          "anidb:5:S": {"tmdb_show:1399:s0": {"1": None}}}).encode())
         cls.tmp = tempfile.mkdtemp()
         bot.STATE = os.path.join(cls.tmp, "state.json")
 
@@ -143,9 +151,9 @@ class EndToEnd(unittest.TestCase):
         cfg, state = self.cfg(), {}
         bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
         self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 12), (1042, "completed", 1)])
+                         [(87, "watching", 13), (1042, "completed", 1)], "AniDB entry 5 episode 3 is TMDB S02E03: the 13th")
         got = self.rows("SELECT episode, minutes, to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 87 ORDER BY episode")
-        self.assertEqual(len(got), 12)
+        self.assertEqual(len(got), 13)
         self.assertEqual(got[0], (1, 57, "2025-01-01"), "S01E01 on the day Plex says")
         self.assertEqual(got[1][2], "2025-01-02", "S01E02 to S02E02 filled in on the day S02E02 was watched")
         self.assertEqual(self.rows("SELECT name, image_path FROM entity WHERE id = 87"), [("Game of Thrones", "/got.jpg")])
@@ -155,7 +163,7 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(self.rows("""SELECT "lastRequest" IS NOT NULL FROM apikey""")[0][0])
         with open(bot.STATE) as f:
             saved = json.load(f)
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:00:00Z", "undated": False})
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:16:40Z", "undated": False})
 
         # Again: nothing new to send, nothing changes.
         before = self.rows("SELECT count(*) FROM watch_event")

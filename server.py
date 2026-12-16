@@ -6,7 +6,8 @@ and logs the play in MetaDB's watch tracking tables (`library_entry`, `watch_eve
 "episodes watched" does.
 
     POST /api/watched/{movie|tv}/{id}   Authorization: Bearer <MetaDB API key>
-         {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z"}   (all optional for a movie)
+         {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z",   (all optional for a movie)
+          "numbering": ["anidb:123:R", "tvdb_show:81189:s2"]}                 (how the server numbered it; see below)
     GET  /health
 """
 
@@ -116,6 +117,88 @@ def facts(media, d, season, episode):
     runs = d.get("episode_run_time") or []
     minutes = (runs[0] if runs else 0) or (d.get("last_episode_to_air") or {}).get("runtime") or 0
     return (min(n, total) if total else n), total, minutes
+
+
+# ---------- Anime numbering, through AniBridge's mappings ----------
+# Media servers number anime the way AniDB or TheTVDB does (AniDB lists each season as its own entry), but MetaDB
+# counts episodes by TMDB's seasons. AniBridge's open mappings (MIT, github.com/anibridge/anibridge-mappings) say
+# which TMDB season and episode each one is: "anidb:123:R" {"tmdb_show:1399:s2": {"1-12": "1-12"}}.
+
+MAPPINGS_URL = os.environ.get("MAPPINGS_URL", "https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json")
+NUMBERING_RE = re.compile(r"^(anidb|tvdb_show|tmdb_show):\d{1,9}:(R|S|s\d{1,4})$")
+_mappings = {}
+
+
+class _Targets(dict):
+    pass
+
+
+def _keep(pairs):
+    """json.load hook that keeps only what's needed while parsing (the whole file is hundreds of MB as objects):
+    sources numbered by AniDB, TheTVDB or TMDB, and their TMDB targets."""
+    if any(isinstance(v, _Targets) for _, v in pairs):  # the top level: {source: targets}
+        return {k: v for k, v in pairs if isinstance(v, _Targets) and v and k.split(":")[0] in ("anidb", "tvdb_show", "tmdb_show")}
+    if pairs and all(isinstance(v, dict) and ":" in k for k, v in pairs):  # targets: {target: {range: range}}
+        return _Targets((k, v) for k, v in pairs if k.startswith(("tmdb_show:", "tmdb_movie:")))
+    return dict(pairs)
+
+
+def load_mappings(data):  # shortcut: a pure-Python parse holds up requests for a while once a day; parse in a subprocess if that shows
+    global _mappings
+    _mappings = json.loads(data, object_pairs_hook=_keep)
+
+
+def refresh_mappings():
+    """Fetches the mappings now and once a day (AniBridge updates them daily). Until the first fetch, and if one
+    fails, plays use the numbering they came with."""
+    while MAPPINGS_URL:
+        try:
+            with urllib.request.urlopen(MAPPINGS_URL, timeout=300) as res:
+                load_mappings(res.read())
+            print(f"anime mappings: {len(_mappings)} entries", flush=True)
+        except (OSError, ValueError) as e:
+            print(f"anime mappings: can't fetch them ({e}); trying again in a day", flush=True)
+        time.sleep(24 * 3600)
+
+
+def _span(r):
+    """'5' -> (5, 5), '1-12' -> (1, 12), '13-' -> (13, None)."""
+    lo, dash, hi = r.partition("-")
+    return int(lo), int(hi) if hi else (None if dash else int(lo))
+
+
+def target_episode(target, offset):
+    """The target episode for the source episode `offset` places into its range. Targets can skip ('1-6,8-13') and
+    weigh ('|2': each source episode is two target episodes, so the second counts as watched; '|-2': two source
+    episodes make one)."""
+    spec, _, ratio = target.partition("|")
+    n = int(ratio or 1)
+    i = offset * n + n - 1 if n > 0 else offset // -n
+    for lo, hi in map(_span, spec.split(",")):
+        size = hi - lo + 1 if hi else i + 1
+        if i < size:
+            return lo + i
+        i -= size
+    return None
+
+
+def map_numbering(media, numbering, episode):
+    """(tmdb id, season, episode) for a play numbered by the first descriptor in `numbering` the mappings know.
+    ("skip", ...) if they say the episode has no TMDB counterpart; None if they don't know any."""
+    for desc in numbering:
+        for target, ranges in _mappings.get(desc, {}).items():
+            kind, tmdb_id, *scope = target.split(":")
+            if kind != ("tmdb_movie" if media == "movie" else "tmdb_show"):
+                continue
+            for src, tgt in ranges.items():
+                lo, hi = _span(src)
+                if media == "movie" or lo <= episode and (hi is None or episode <= hi):
+                    if tgt is None:
+                        return ("skip", 0, 0)
+                    e = target_episode(tgt, episode - lo) if media == "tv" else 0
+                    if media == "movie" or e:
+                        return (int(tmdb_id), int(scope[0][1:]) if scope else 0, e)
+    return None
 
 
 # ---------- Saving ----------
@@ -239,12 +322,21 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise Fail(400, "invalid_request", "Expected a JSON object.")
             season, episode, at = read_play(media, body)
+            numbering = body.get("numbering") or []
+            if not isinstance(numbering, list) or len(numbering) > 5 or not all(isinstance(n, str) and NUMBERING_RE.match(n) for n in numbering):
+                raise Fail(400, "invalid_request", "numbering: up to 5 of anidb:<id>:R|S, tvdb_show:<id>:s<season>, tmdb_show:<id>:s<season>")
             with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:  # shortcut: a connection per play; add a pool if one server takes many bots
                 user_id = user_for(conn, auth[1])
                 conn.commit()
+                hit = map_numbering(media, numbering, episode)
+                if hit and hit[0] == "skip":
+                    return self.answer(200, {"id": None, "progress": None, "note": "it has no TMDB counterpart, so MetaDB doesn't count it"})
+                if hit:
+                    ref, season, episode = str(hit[0]), hit[1], hit[2]
                 d = title(media, ref, auth[1])
                 progress = mark_watched(conn, user_id, media, d, season, episode, at)
-            self.answer(200, {"id": d["id"], "progress": progress})
+            self.answer(200, {"id": d["id"], "progress": progress} if progress is not None else
+                        {"id": d["id"], "progress": None, "note": "specials aren't counted on MetaDB"})
         except Fail as f:
             headers = {"Retry-After": f.retry_after} if f.retry_after else None
             self.answer(f.status, {"error": {"code": f.code, "message": f.message}}, headers)
@@ -260,6 +352,7 @@ def main():
     if not DATABASE_URL:
         raise SystemExit("Set DATABASE_URL to MetaDB's database (the same one MetaDB's api container uses).")
     print(f"MetaDB Watchlink server on port {PORT}, MetaDB API at {METADB_API_URL}", flush=True)
+    threading.Thread(target=refresh_mappings, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

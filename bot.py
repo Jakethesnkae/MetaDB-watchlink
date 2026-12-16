@@ -63,6 +63,18 @@ def metadb_ref(ids):
     return None
 
 
+def numbering(ids, season, first=None):
+    """How a show's episodes are numbered, best guess first, as AniBridge mappings descriptors: the server turns
+    them into TMDB's seasons, which MetaDB counts by. AniDB numbers each entry from 1 (specials apart); TheTVDB and
+    TMDB by season. `first`: the order the library is set to use, when known."""
+    i = {k.lower(): str(v) for k, v in ids.items() if str(v or "").isdigit()}
+    out = []
+    for p in dict.fromkeys([first, "anidb", "tvdb", "tmdb"]):
+        if p in i:
+            out.append({"anidb": f"anidb:{i[p]}:{'S' if season == 0 else 'R'}", "tvdb": f"tvdb_show:{i[p]}:s{season}", "tmdb": f"tmdb_show:{i[p]}:s{season}"}[p])
+    return out
+
+
 # ---------- Plex ----------
 
 
@@ -79,17 +91,26 @@ def plex_ids(item):
 def plex_plays(src, since, undated):
     url, headers = src["url"].rstrip("/"), {"X-Plex-Token": src["token"]}
     params = {"sort": "viewedAt:desc", "accountID": src.get("account_id", 1)}  # 1: the server's owner
-    meta = {}
+    meta, orders = {}, {}
+    plex_order = {"tmdbAiring": "tmdb", "aired": "tvdb", "tvdbAiring": "tvdb"}
 
-    def ids_of(key):
+    def lookup(key):
+        """(ids, the episode order the show uses: "tmdb", "tvdb" or None)."""
         if key not in meta:
             try:
-                items = get_json(f"{url}/library/metadata/{key}", headers, {"includeGuids": 1}).get("MediaContainer", {}).get("Metadata") or [{}]
-                meta[key] = plex_ids(items[0])
+                item = (get_json(f"{url}/library/metadata/{key}", headers, {"includeGuids": 1}).get("MediaContainer", {}).get("Metadata") or [{}])[0]
             except urllib.error.HTTPError as e:
                 if e.code != 404:
                     raise
-                meta[key] = {}  # removed from the library: Plex keeps the play but not the ids
+                item = {}  # removed from the library: Plex keeps the play but not the ids
+            order = item.get("showOrdering")  # set on the show, else the library's setting
+            section = item.get("librarySectionID")
+            if not order and section:
+                if section not in orders:
+                    prefs = get_json(f"{url}/library/sections/{section}/prefs", headers).get("MediaContainer", {}).get("Setting") or []
+                    orders[section] = next((p.get("value") for p in prefs if p.get("id") == "showOrdering"), None)
+                order = orders[section]
+            meta[key] = (plex_ids(item), plex_order.get(order))
         return meta[key]
 
     plays, start = [], 0
@@ -101,11 +122,13 @@ def plex_plays(src, since, undated):
             if at <= since:
                 return plays[::-1]
             if r.get("type") == "movie":
-                plays.append({"media": "movie", "ids": ids_of(r.get("ratingKey")), "at": at, "label": r.get("title")})
+                ids = lookup(r.get("ratingKey"))[0]
+                plays.append({"media": "movie", "ids": ids, "numbering": numbering(ids, 1)[:1] if "anidb" in ids else [], "at": at, "label": r.get("title")})
             elif r.get("type") == "episode" and r.get("index") is not None and r.get("parentIndex") is not None:
                 show = str(r.get("grandparentRatingKey") or r.get("grandparentKey", "")).rsplit("/", 1)[-1]
-                plays.append({"media": "tv", "ids": ids_of(show), "season": r["parentIndex"], "episode": r["index"], "at": at,
-                              "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
+                ids, order = lookup(show)
+                plays.append({"media": "tv", "ids": ids, "numbering": numbering(ids, r["parentIndex"], order), "season": r["parentIndex"],
+                              "episode": r["index"], "at": at, "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
         if len(rows) < PAGE:
             return plays[::-1]
         start += PAGE
@@ -127,7 +150,7 @@ def jellyfin_plays(src, since, undated):
 
     def series_ids(sid):
         if sid not in series:
-            series[sid] = get_json(f"{url}/Users/{uid}/Items/{sid}", headers).get("ProviderIds") or {}
+            series[sid] = {k.lower(): v for k, v in (get_json(f"{url}/Users/{uid}/Items/{sid}", headers).get("ProviderIds") or {}).items()}
         return series[sid]
 
     plays, dateless, start = [], [], 0
@@ -145,10 +168,12 @@ def jellyfin_plays(src, since, undated):
                 continue  # marked played by hand, with no date: only taken in a full import
             to = plays if at else dateless  # sent after the dated ones, so a dated play keeps its date
             if it.get("Type") == "Movie":
-                to.append({"media": "movie", "ids": it.get("ProviderIds") or {}, "at": at, "label": it.get("Name")})
+                ids = {k.lower(): v for k, v in (it.get("ProviderIds") or {}).items()}
+                to.append({"media": "movie", "ids": ids, "numbering": numbering(ids, 1)[:1] if "anidb" in ids else [], "at": at, "label": it.get("Name")})
             elif it.get("Type") == "Episode" and it.get("SeriesId") and it.get("IndexNumber") is not None and it.get("ParentIndexNumber") is not None:
                 s, e = it["ParentIndexNumber"], it.get("IndexNumberEnd") or it["IndexNumber"]  # a two-part file counts to its last part
-                to.append({"media": "tv", "ids": series_ids(it["SeriesId"]), "season": s, "episode": e, "at": at,
+                ids = series_ids(it["SeriesId"])
+                to.append({"media": "tv", "ids": ids, "numbering": numbering(ids, s, src.get("numbering")), "season": s, "episode": e, "at": at,
                            "label": f"{it.get('SeriesName')} S{s:02}E{e:02}"})
         if len(items) < PAGE:
             return plays[::-1] + dateless
@@ -169,6 +194,8 @@ def send(watchlink, key, play, dry_run):
     body = {"season": play["season"], "episode": play["episode"]} if play["media"] == "tv" else {}
     if play["at"]:
         body["watched_at"] = iso(play["at"])
+    if play.get("numbering"):
+        body["numbering"] = play["numbering"]
     if dry_run:
         log(f"  [dry run] would log {play['label']} ({play['media']}/{ref}, {body.get('watched_at', 'no date')})")
         return
@@ -178,7 +205,7 @@ def send(watchlink, key, play, dry_run):
         try:
             with urllib.request.urlopen(req, timeout=60) as res:
                 answer = json.load(res)
-                log(f"  logged {play['label']} -> {answer.get('id')}" if answer.get("progress") is not None else f"  {play['label']}: specials aren't counted on MetaDB")
+                log(f"  logged {play['label']} -> {answer.get('id')}" if answer.get("progress") is not None else f"  {play['label']}: not counted, {answer.get('note')}")
                 return
         except urllib.error.HTTPError as e:
             try:
@@ -243,6 +270,8 @@ def load_config(path):
                 problems.append(f"{name}/plex: token (your X-Plex-Token)")
             elif t != "plex" and not s.get("api_key"):
                 problems.append(f"{name}/{t}: api_key (Dashboard → API Keys)")
+            elif s.get("numbering") not in (None, "anidb", "tvdb", "tmdb"):
+                problems.append(f"{name}/{t}: numbering is anidb, tvdb or tmdb")
     if problems:
         raise SystemExit(f"{path} needs fixing:\n  " + "\n  ".join(problems))
     cfg["watchlink_url"] = cfg["watchlink_url"].rstrip("/")
