@@ -234,6 +234,9 @@ class EndToEnd(unittest.TestCase):
                                 "parentIndex": 2, "index": 10, "viewedAt": 1736000000})
         bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
         self.assertEqual(self.rows("SELECT status, progress FROM library_entry WHERE entity_id = 87"), [("completed", 20)])
+        got = bot.LIBRARY["t87"]
+        self.assertEqual((got["title"], got["progress"], got["episodes"], got["anime"], got["media"]), ("Game of Thrones", 20, 20, False, "tv"))
+        self.assertEqual(bot.LIBRARY["m1042"]["title"], "Fight Club")
 
     def test_bad_key(self):
         play = {"media": "movie", "ids": {"tmdb": "550"}, "at": None, "label": "Fight Club"}

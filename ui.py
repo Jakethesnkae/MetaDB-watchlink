@@ -133,6 +133,15 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/config":
             with open(bot.CONFIG) as f:
                 return self.answer(200, {"text": f.read()})
+        if u.path == "/api/library":
+            kind = parse_qs(u.query).get("kind", [""])[0]
+            with bot.LOCK:
+                titles = [dict(t) for t in bot.LIBRARY.values()]
+            if kind == "anime":
+                titles = [t for t in titles if t.get("anime")]
+            elif kind in ("tv", "movie"):
+                titles = [t for t in titles if t["media"] == kind and not t.get("anime")]
+            return self.answer(200, sorted(titles, key=lambda t: t.get("watched") or "", reverse=True))
         if u.path == "/api/logs":
             return self.answer(200, bot.LOG_LINES[::-1])
         if u.path == "/api/matches":

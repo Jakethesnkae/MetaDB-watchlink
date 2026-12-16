@@ -103,9 +103,28 @@ class UI(unittest.TestCase):
         self.assertEqual(ok[0], 200)
         play = {"media": "tv", "ids": {}, "name": "Sousou no Frieren!", "season": 1, "episode": 1, "at": None, "label": "Frieren S01E01"}
         with mock.patch.object(bot, "log"):
-            self.assertEqual(bot.send("https://w", "mdb_x", play, dry_run=True), ("preview", "would be sent, matched by id t209867", None))
+            self.assertEqual(bot.send("https://w", "mdb_x", play, dry_run=True), ("preview", "would be sent, matched by id t209867", None, None))
             self.assertEqual(bot.send("https://w", "mdb_x", {**play, "media": "movie"}, dry_run=True)[1], "would be sent, matched by title: Sousou no Frieren!",
                              "a show's pin isn't a movie's")
+
+
+    def test_library(self):
+        self.start()
+        bot.LIBRARY.clear()
+        at = bot.parse_time("2026-12-01T20:00:00Z")
+        frieren = {"title": "Frieren", "anime": True, "episodes": 28, "poster_path": "/f.jpg"}
+        bot.remember({"media": "tv", "at": at}, "t1", {**frieren, "progress": 3})
+        bot.remember({"media": "tv", "at": bot.parse_time("2026-11-01T20:00:00Z")}, "t1", {**frieren, "progress": 2})
+        bot.remember({"media": "movie", "at": at}, "m2", {"title": "Your Name.", "anime": True, "progress": 1})
+        bot.remember({"media": "tv", "at": at}, "t3", {"title": "Severance", "anime": False, "progress": 9})
+        bot.remember({"media": "movie", "at": None}, "m4", {"title": "Dune", "anime": False, "progress": 1})
+        bot.remember({"media": "movie", "at": at}, None, None)  # skipped plays add nothing
+        get = lambda kind: [t["id"] for t in json.loads(self.call(f"/api/library?kind={kind}")[1])]  # noqa: E731
+        self.assertEqual(sorted(get("anime")), ["m2", "t1"], "anime shows and anime movies")
+        self.assertEqual(get("tv"), ["t3"])
+        self.assertEqual(get("movie"), ["m4"])
+        t1 = bot.LIBRARY["t1"]
+        self.assertEqual((t1["progress"], t1["watched"], t1["plays"]), (3, "2026-12-01T20:00:00Z", 2), "progress and dates only move forward")
 
 
 class DryRun(unittest.TestCase):

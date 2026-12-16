@@ -100,13 +100,26 @@ def title(media, ref, key):
     if hit and hit[0] > time.time():
         return hit[1]
     d = api_get(f"/api/v1/{media}/{ref}", key)
-    keep = {k: d.get(k) for k in ("id", "tmdb_id", "title", "name", "poster_path", "release_date", "first_air_date",
-                                  "runtime", "number_of_episodes", "episode_run_time", "last_episode_to_air", "seasons")}
+    keep = {k: d.get(k) for k in ("id", "tmdb_id", "title", "name", "poster_path", "release_date", "first_air_date", "runtime",
+                                  "number_of_episodes", "episode_run_time", "last_episode_to_air", "seasons", "genres",
+                                  "original_language", "origin_country")}
     with _titles_lock:
         if len(_titles) > 20000:  # a rough cap; the entries are small
             _titles.clear()
         _titles[(media, ref)] = (time.time() + TITLE_TTL, keep)
     return keep
+
+
+def is_anime(d):
+    """Animation made in Japan, by TMDB's genres, original language and country of origin."""
+    animated = any(g.get("id") == 16 or str(g.get("name", "")).casefold() == "animation" for g in d.get("genres") or [] if isinstance(g, dict))
+    return animated and (d.get("original_language") == "ja" or "JP" in (d.get("origin_country") or []))
+
+
+def about(d):
+    """What a bot shows about the title it logged a play for."""
+    return {"title": d.get("title") or d.get("name") or "", "poster_path": d.get("poster_path"), "anime": is_anime(d),
+            "episodes": d.get("number_of_episodes"), "year": (d.get("release_date") or d.get("first_air_date") or "")[:4] or None}
 
 
 def episode_number(show, season, episode):
@@ -444,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                     season, episode = tmdb_episode(d, auth[1], season, episode, aired, ep_title or "", numbering) or (season, episode)
                 progress = mark_watched(conn, user_id, media, d, season, episode, at, span or 0)
             note = "specials aren't counted on MetaDB" if season == 0 else "TMDB doesn't list that episode (yet), so it isn't counted"
-            self.answer(200, {"id": d["id"], "progress": progress} if progress is not None else {"id": d["id"], "progress": None, "note": note})
+            self.answer(200, {"id": d["id"], "progress": progress, **about(d), **({"note": note} if progress is None else {})})
         except Fail as f:
             headers = {"Retry-After": f.retry_after} if f.retry_after else None
             self.answer(f.status, {"error": {"code": f.code, "message": f.message}}, headers)

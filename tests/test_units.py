@@ -40,6 +40,14 @@ class Units(unittest.TestCase):
         future = server.read_play("movie", {"watched_at": "2999-01-01T00:00:00Z"})[2]
         self.assertLessEqual(future, datetime.now(timezone.utc), "a clock running fast counts as now")
 
+    def test_is_anime(self):
+        anim = [{"id": 16, "name": "Animation"}]
+        self.assertTrue(server.is_anime({"genres": anim, "original_language": "ja"}))
+        self.assertTrue(server.is_anime({"genres": anim, "original_language": "en", "origin_country": ["JP"]}))
+        self.assertFalse(server.is_anime({"genres": anim, "original_language": "en", "origin_country": ["US"]}), "Western animation")
+        self.assertFalse(server.is_anime({"genres": [{"id": 18, "name": "Drama"}], "original_language": "ja"}), "Japanese live action")
+        self.assertFalse(server.is_anime({}))
+
     def test_key_hash(self):  # the value MetaDB's own Go code (internal/core/auth.go hashKey) gives
         self.assertEqual(server.key_hash("mdb_test"), "mXJIBxOaARRWthwd151BY-sb39l3rgdXxaA7yUETHts")
 

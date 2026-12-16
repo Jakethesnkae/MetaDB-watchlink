@@ -24,6 +24,7 @@ CONFIG = os.environ.get("WATCHLINK_CONFIG", "/config/config.toml")
 STATE = os.environ.get("WATCHLINK_STATE", os.path.join(os.path.dirname(CONFIG), "state.json"))
 EVENTS_FILE = os.path.join(os.path.dirname(STATE), "events.json")
 MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
+LIBRARY_FILE = os.path.join(os.path.dirname(STATE), "library.json")
 VERSION = "1.0.0"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
@@ -50,6 +51,7 @@ LOCK = threading.Lock()
 EVENTS = []  # oldest first, the newest MAX_EVENTS kept
 MAX_EVENTS = 2000
 STATUS = {"sources": {}, "syncing": None, "next_sync": None}
+LIBRARY = {}  # MetaDB id -> what's been synced of that title, for the Anime, TV shows and Movies pages
 
 
 def record(sid, play, result, detail="", metadb_id=None):
@@ -57,6 +59,36 @@ def record(sid, play, result, detail="", metadb_id=None):
         EVENTS.append({"at": iso(datetime.now(timezone.utc)), "source": sid, "label": play["label"], "media": play["media"], "name": play.get("name"),
                        "result": result, "detail": detail, "id": metadb_id, "watched": iso(play["at"]) if play.get("at") else None})
         del EVENTS[:-MAX_EVENTS]
+
+
+def remember(play, metadb_id, answer):
+    """Adds what the Watchlink server said about a title to the library."""
+    if not metadb_id or not answer:
+        return
+    with LOCK:
+        t = LIBRARY.setdefault(metadb_id, {"id": metadb_id, "media": play["media"], "progress": 0, "plays": 0})
+        t.update({k: answer[k] for k in ("title", "poster_path", "anime", "episodes", "year") if k in answer})
+        t["progress"] = max(t["progress"], answer.get("progress") or 0)
+        t["plays"] += 1
+        if play.get("at"):
+            t["watched"] = max(t.get("watched") or "", iso(play["at"]))
+
+
+def save_library():
+    with LOCK:
+        data = json.dumps(LIBRARY)
+    tmp = LIBRARY_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(data)
+    os.replace(tmp, LIBRARY_FILE)
+
+
+def load_library():
+    try:
+        with open(LIBRARY_FILE) as f:
+            LIBRARY.update(json.load(f))
+    except (FileNotFoundError, ValueError):
+        pass
 
 
 def source_status(sid, **fields):
@@ -261,11 +293,11 @@ FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays,
 
 
 def send(watchlink, key, play, dry_run):
-    """("logged" | "not_counted" | "skipped" | "preview", why, MetaDB id)."""
+    """("logged" | "not_counted" | "skipped" | "preview", why, MetaDB id, the server's answer or None)."""
     ref = pinned(play) or metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
         log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
-        return "skipped", "the media server has neither an id nor a title for it", None
+        return "skipped", "the media server has neither an id nor a title for it", None, None
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
     if play.get("numbering"):
         body["numbering"] = play["numbering"]
@@ -281,7 +313,7 @@ def send(watchlink, key, play, dry_run):
     if dry_run:
         how = f"by id {ref}" if ref != "search" else f"by title: {play['name']}" + (f" ({body['year']})" if "year" in body else "")
         log(f"  [dry run] would log {play['label']} ({play['media']} {how}, {body.get('watched_at', 'no date')})")
-        return "preview", f"would be sent, matched {how}", None
+        return "preview", f"would be sent, matched {how}", None, None
     for _ in range(30):
         req = urllib.request.Request(f"{watchlink}/api/watched/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -290,9 +322,9 @@ def send(watchlink, key, play, dry_run):
                 answer = json.load(res)
                 if answer.get("progress") is None:
                     log(f"  {play['label']}: not counted, {answer.get('note')}")
-                    return "not_counted", answer.get("note") or "", answer.get("id")
+                    return "not_counted", answer.get("note") or "", answer.get("id"), answer
                 log(f"  logged {play['label']} -> {answer.get('id')}")
-                return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id")
+                return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id"), answer
         except urllib.error.HTTPError as e:
             try:
                 msg = json.load(e).get("error", {}).get("message", "")
@@ -306,7 +338,7 @@ def send(watchlink, key, play, dry_run):
                 raise Refused(msg or f"MetaDB answered {e.code}")
             if e.code in (400, 404, 422):
                 log(f"  skipped {play['label']}: {msg or e.code}")
-                return "skipped", msg or f"the Watchlink server answered {e.code}", None
+                return "skipped", msg or f"the Watchlink server answered {e.code}", None, None
             raise Unreachable(f"the Watchlink server answered {e.code} {msg}")
         except OSError as e:
             raise Unreachable(str(e))
@@ -405,7 +437,9 @@ def sync_profile(cfg, prof, state, dry_run):
         error = None
         try:
             for play in plays:
-                record(sid, play, *send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run))
+                result, detail, metadb_id, answer = send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run)
+                record(sid, play, result, detail, metadb_id)
+                remember(play, metadb_id, answer)
                 if play["at"]:
                     st["cursor"] = max(st["cursor"], iso(play["at"]))
                 if not dry_run:
@@ -442,12 +476,14 @@ def run_pass(cfg, state, dry_run):
         with LOCK:
             STATUS["syncing"] = None
         save_events()
+        save_library()
 
 
 def main(argv):
     CURRENT["cfg"] = cfg = load_config(CONFIG)
     state = load_state()
     load_events()
+    load_library()
     log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if cfg.get("dry_run") else ""))
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
