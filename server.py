@@ -7,7 +7,9 @@ and logs the play in MetaDB's watch tracking tables (`library_entry`, `watch_eve
 
     POST /api/watched/{movie|tv}/{id}   Authorization: Bearer <MetaDB API key>
          {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z",   (all optional for a movie)
-          "aired": "2012-04-15", "title": "The Night Lands"}                  (to match the TMDB episode; see below)
+          "aired": "2012-04-15", "episode_title": "The Night Lands",          (to find the TMDB episode)
+          "span": 0, "name": "Game of Thrones", "year": 2011}                 (more episodes in the file; to find the title)
+    {id} can be "search": the title is then found by name and year (see identify).
     GET  /health
 """
 
@@ -19,6 +21,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +34,7 @@ PORT = int(os.environ.get("PORT", "8090"))
 
 MAX_STEP = 2000  # episodes logged by one play, as on the site
 PATH_RE = re.compile(r"^/api/watched/(movie|tv)/([^/?]+)$")
-ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10})$")  # the ids MetaDB's API takes
+ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10}|search)$")  # MetaDB's API's ids, or search
 
 
 class Fail(Exception):
@@ -113,15 +116,25 @@ def episode_number(show, season, episode):
     return episode + sum(s.get("episode_count") or 0 for s in show.get("seasons") or [] if 1 <= (s.get("season_number") or 0) < season)
 
 
-def facts(media, d, season, episode):
-    """(nth episode, episodes in total or 0 if unknown, minutes per episode) for a play."""
+def facts(media, d, season, episode, span=0):
+    """(nth episode, episodes in total or 0 if unknown, minutes per episode) for a play; nth is 0 if TMDB doesn't
+    list that episode (a special, or not on TMDB yet), so nothing is counted rather than a guess. `span`: more
+    episodes in the same file (S01E01-E02 is episode 1, span 1)."""
     if media == "movie":
         return 1, 1, d.get("runtime") or 0
-    n = episode_number(d, season, episode)
     total = d.get("number_of_episodes") or 0
     runs = d.get("episode_run_time") or []
     minutes = (runs[0] if runs else 0) or (d.get("last_episode_to_air") or {}).get("runtime") or 0
-    return (min(n, total) if total else n), total, minutes
+    counts = {s.get("season_number"): s.get("episode_count") or 0 for s in d.get("seasons") or []}
+    if season >= 1 and episode <= counts.get(season, 0):
+        n = episode_number(d, season, episode)
+    elif season == 1 and episode <= total:
+        n = episode  # numbered from the start (one long season on the server, several on TMDB)
+    else:
+        n = 0
+    if n and span:
+        n = min(n + span, total) if total else n + span
+    return n, total, minutes
 
 
 # ---------- Matching episodes by air date ----------
@@ -144,7 +157,12 @@ def episodes(d, key):
     for s in d.get("seasons") or []:
         n = s.get("season_number")
         if isinstance(n, int) and s.get("episode_count"):
-            season = api_get(f"/api/v1/tv/{tmdb_id}/season/{n}", key)
+            try:
+                season = api_get(f"/api/v1/tv/{tmdb_id}/season/{n}", key)
+            except Fail as f:
+                if f.status != 404:
+                    raise
+                continue  # listed in the show but not found: TMDB sometimes lags
             eps += [(e.get("air_date") or "", n, e.get("episode_number"), e.get("name") or "") for e in season.get("episodes") or []
                     if isinstance(e.get("episode_number"), int)]
     eps.sort(key=lambda e: (e[1] == 0, e[1], e[2]))  # regular seasons first: on a tie, a special loses
@@ -177,10 +195,60 @@ def match_aired(eps, aired, name, season, episode):
     return best[0][1], best[0][2]
 
 
+# ---------- Finding a title with no ids: MetaDB's own search, proven by air dates ----------
+# Plex, Emby, Jellyfin and Silo usually know a title's TMDB, TheTVDB or IMDb id from their built-in metadata. When
+# they don't (a local agent, an unmatched item), the title is looked up by name and year, and a show is only taken if
+# the episode's air date is one of its own; otherwise the play is skipped rather than given to the wrong show.
+
+_found, _found_lock = {}, threading.Lock()
+
+
+def _year(r):
+    y = (r.get("first_air_date") or r.get("release_date") or "")[:4]
+    return int(y) if y.isdigit() else 0
+
+
+def identify(media, name, year, aired, key):
+    """The MetaDB id of the movie or show called `name` (from `year`, if known), or a Fail 404."""
+    name = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip() or name  # "The Office (US)", "Doctor Who (2005)": search without it
+    plain = _plain(name)
+    if not plain:
+        raise Fail(400, "invalid_request", "name: the movie's or show's title, to look it up by")
+    proven = lambda ref: not (media == "tv" and aired) or match_aired(episodes(title("tv", ref, key), key), aired, "", 0, 0)  # noqa: E731
+    cached = (media, plain, year)
+    with _found_lock:
+        hit = _found.get(cached)
+    if hit and hit[0] > time.time() and proven(hit[1]):  # each play proves its own air date, even for a show found before
+        return hit[1]
+    results = api_get(f"/api/v1/search/{media}?" + urllib.parse.urlencode({"q": name[:100]}), key).get("results") or []
+    named = lambda r: plain in {_plain(r.get(k) or "") for k in ("name", "title", "original_name", "original_title")}  # noqa: E731
+    near = [r for r in results[:10] if r.get("tmdb_id") and r.get("id") and (not year or abs(_year(r) - year) <= 1)]
+    near.sort(key=lambda r: (not named(r), bool(year) and _year(r) != year))  # same name, then same year, first
+    found = None
+    if media == "tv" and aired:  # proof: this show aired an episode that day
+        for r in near[:3]:
+            if proven(r["id"]):
+                found = r["id"]
+                break
+    else:  # no air date to check: only a single exact name and year will do
+        exact = [r for r in near if named(r) and (_year(r) == year if year else True)]
+        if len(exact) == 1 and (year or media == "movie"):
+            found = exact[0]["id"]
+    if not found:
+        raise Fail(404, "not_identified", f"No {'show' if media == 'tv' else 'movie'} on MetaDB matches {name!r}"
+                   + (f" ({year})" if year else "") + (" with an episode that aired then" if media == "tv" and aired else "")
+                   + ". Fix the match on your media server, or add the title on MetaDB.")
+    with _found_lock:
+        if len(_found) > 20000:
+            _found.clear()
+        _found[cached] = (time.time() + TITLE_TTL, found)
+    return found
+
+
 # ---------- Saving ----------
 
 
-def mark_watched(conn, user_id, media, d, season, episode, at):
+def mark_watched(conn, user_id, media, d, season, episode, at, span=0):
     """Logs a play. Progress only moves forward, so a rewatch or a play sent twice changes nothing; reaching the
     last episode completes the show. New log rows get `at`, so imported history lands on the day it was watched.
     Returns the progress after the play."""
@@ -189,9 +257,9 @@ def mark_watched(conn, user_id, media, d, season, episode, at):
     entity = int(d["id"][1:])
     if media == "tv" and not d.get("tmdb_id"):
         raise Fail(422, "no_episode_list", "This show has no TMDB record, so its episodes can't be counted.")
-    n, total, minutes = facts(media, d, season, episode)
+    n, total, minutes = facts(media, d, season, episode, span)
     if n == 0:
-        return None  # a special: not part of the count
+        return None  # a special, or an episode TMDB doesn't list
     with conn.transaction():
         row = conn.execute("SELECT progress FROM library_entry WHERE user_id = %s AND entity_id = %s FOR UPDATE", (user_id, entity)).fetchone()
         was = row[0] if row else 0
@@ -298,21 +366,25 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise Fail(400, "invalid_request", "Expected a JSON object.")
             season, episode, at = read_play(media, body)
-            aired, name = body.get("aired"), body.get("title") or ""
+            aired, ep_title, name, year, span = (body.get(k) for k in ("aired", "episode_title", "name", "year", "span"))
             try:
                 assert aired is None or re.fullmatch(r"\d{4}-\d{2}-\d{2}", aired) and date.fromisoformat(aired)
-                assert isinstance(name, str) and len(name) <= 500
+                assert all(v is None or isinstance(v, str) and len(v) <= 500 for v in (ep_title, name))
+                assert year is None or type(year) is int and 1870 <= year <= 2100
+                assert span is None or type(span) is int and 0 <= span <= 50
             except (AssertionError, TypeError, ValueError):
-                raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; title: the episode's title")
+                raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; episode_title, name: text; year: like 2011; span: 0 to 50")
             with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:  # shortcut: a connection per play; add a pool if one server takes many bots
                 user_id = user_for(conn, auth[1])
                 conn.commit()
+                if ref == "search":
+                    ref = identify(media, name or "", year, aired, auth[1])
                 d = title(media, ref, auth[1])
                 if media == "tv" and aired and d.get("tmdb_id"):
-                    season, episode = match_aired(episodes(d, auth[1]), aired, name, season, episode) or (season, episode)
-                progress = mark_watched(conn, user_id, media, d, season, episode, at)
-            self.answer(200, {"id": d["id"], "progress": progress} if progress is not None else
-                        {"id": d["id"], "progress": None, "note": "specials aren't counted on MetaDB"})
+                    season, episode = match_aired(episodes(d, auth[1]), aired, ep_title or "", season, episode) or (season, episode)
+                progress = mark_watched(conn, user_id, media, d, season, episode, at, span or 0)
+            note = "specials aren't counted on MetaDB" if season == 0 else "TMDB doesn't list that episode (yet), so it isn't counted"
+            self.answer(200, {"id": d["id"], "progress": progress} if progress is not None else {"id": d["id"], "progress": None, "note": note})
         except Fail as f:
             headers = {"Retry-After": f.retry_after} if f.retry_after else None
             self.answer(f.status, {"error": {"code": f.code, "message": f.message}}, headers)

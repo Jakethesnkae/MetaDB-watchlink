@@ -1,7 +1,9 @@
 """MetaDB Watchlink: copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account.
 
-Reads each media server's watch history, matches titles by their TMDB, IMDb, TheTVDB or AniDB ids, and sends
-each play to a Watchlink server, which logs it on MetaDB. The first run imports your history (all of it, from a
+Reads each media server's watch history and sends each play to a Watchlink server, which logs it on MetaDB. Only
+what the media server has out of the box is used, nothing to install on it: the title's TMDB, TheTVDB or IMDb id
+from its built-in metadata, else the title and year; and each episode's air date, which finds the TMDB episode
+whatever the server's numbering. The first run imports your history (all of it, from a
 date, or none); after that it checks for new plays every few minutes. Settings: config.toml (see
 config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing.
 """
@@ -55,24 +57,28 @@ def iso(t):
 
 
 def metadb_ref(ids):
-    """The id to look a title up by on MetaDB: TMDB's first, then IMDb, TheTVDB, AniDB. None if it has none."""
+    """The id to look a title up by on MetaDB: TMDB's first, then IMDb, TheTVDB. "search" (by name and year) if none."""
     i = {k.lower(): str(v).strip() for k, v in ids.items() if v}
-    for key, pattern, prefix in (("tmdb", r"\d{1,9}", ""), ("imdb", r"tt\d{1,10}", "imdb-"), ("tvdb", r"\d{1,9}", "tvdb-"), ("anidb", r"\d{1,9}", "anidb-")):
+    for key, pattern, prefix in (("tmdb", r"\d{1,9}", ""), ("imdb", r"tt\d{1,10}", "imdb-"), ("tvdb", r"\d{1,9}", "tvdb-")):
         if re.fullmatch(pattern, i.get(key, "")):
             return prefix + i[key]
-    return None
+    return "search"
 
 
 # ---------- Plex ----------
 
 
 def plex_ids(item):
-    """Ids from Plex's new agents (Guid: tmdb://550) and the legacy ones (guid: com.plexapp.agents.imdb://tt…,
-    themoviedb://, thetvdb://, and HAMA's anidb-…)."""
+    """Ids from Plex's own agents only: the current ones (Guid: tmdb://550, tvdb://…, imdb://tt…) and the legacy
+    built-in ones (guid: com.plexapp.agents.imdb://tt…, themoviedb://…, thetvdb://…). Third-party agents' ids
+    aren't read: without ids a title is found by name and year."""
     ids = {}
-    for g in [x.get("id", "") for x in item.get("Guid") or []] + [item.get("guid") or ""]:
-        for src, val in re.findall(r"(imdb|tmdb|themoviedb|tvdb|thetvdb|anidb)[:/-]+(tt\d+|\d+)", g):
-            ids.setdefault({"themoviedb": "tmdb", "thetvdb": "tvdb"}.get(src, src), val)
+    guids = [x.get("id", "") for x in item.get("Guid") or []]
+    legacy = re.match(r"com\.plexapp\.agents\.(imdb|themoviedb|thetvdb)://(tt\d+|\d+)", item.get("guid") or "")
+    for g in guids + ([f"{legacy[1]}://{legacy[2]}"] if legacy else []):
+        m = re.fullmatch(r"(imdb|tmdb|themoviedb|tvdb|thetvdb)://(tt\d+|\d+)", g)
+        if m:
+            ids.setdefault({"themoviedb": "tmdb", "thetvdb": "tvdb"}.get(m[1], m[1]), m[2])
     return ids
 
 
@@ -100,12 +106,15 @@ def plex_plays(src, since, undated):
             if at <= since:
                 return plays[::-1]
             if r.get("type") == "movie":
-                plays.append({"media": "movie", "ids": plex_ids(item(r.get("ratingKey"))), "at": at, "label": r.get("title")})
+                movie = item(r.get("ratingKey"))
+                plays.append({"media": "movie", "ids": plex_ids(movie), "name": r.get("title"), "year": movie.get("year") or r.get("year"),
+                              "at": at, "label": r.get("title")})
             elif r.get("type") == "episode" and r.get("index") is not None and r.get("parentIndex") is not None:
                 show = str(r.get("grandparentRatingKey") or r.get("grandparentKey", "")).rsplit("/", 1)[-1]
                 aired = r.get("originallyAvailableAt") or item(r.get("ratingKey")).get("originallyAvailableAt")
-                plays.append({"media": "tv", "ids": plex_ids(item(show)), "season": r["parentIndex"], "episode": r["index"], "aired": aired,
-                              "title": r.get("title"), "at": at, "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
+                plays.append({"media": "tv", "ids": plex_ids(item(show)), "name": r.get("grandparentTitle"), "year": item(show).get("year"),
+                              "season": r["parentIndex"], "episode": r["index"], "aired": aired, "episode_title": r.get("title"), "at": at,
+                              "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
         if len(rows) < PAGE:
             return plays[::-1]
         start += PAGE
@@ -127,7 +136,7 @@ def jellyfin_plays(src, since, undated):
 
     def series_ids(sid):
         if sid not in series:
-            series[sid] = get_json(f"{url}/Users/{uid}/Items/{sid}", headers).get("ProviderIds") or {}
+            series[sid] = get_json(f"{url}/Users/{uid}/Items/{sid}", headers)
         return series[sid]
 
     plays, dateless, start = [], [], 0
@@ -145,11 +154,16 @@ def jellyfin_plays(src, since, undated):
                 continue  # marked played by hand, with no date: only taken in a full import
             to = plays if at else dateless  # sent after the dated ones, so a dated play keeps its date
             if it.get("Type") == "Movie":
-                to.append({"media": "movie", "ids": it.get("ProviderIds") or {}, "at": at, "label": it.get("Name")})
+                to.append({"media": "movie", "ids": it.get("ProviderIds") or {}, "name": it.get("Name"), "year": it.get("ProductionYear"),
+                           "at": at, "label": it.get("Name")})
             elif it.get("Type") == "Episode" and it.get("SeriesId") and it.get("IndexNumber") is not None and it.get("ParentIndexNumber") is not None:
-                s, e = it["ParentIndexNumber"], it.get("IndexNumberEnd") or it["IndexNumber"]  # a two-part file counts to its last part
-                to.append({"media": "tv", "ids": series_ids(it["SeriesId"]), "season": s, "episode": e, "aired": (it.get("PremiereDate") or "")[:10] or None,
-                           "title": it.get("Name"), "at": at, "label": f"{it.get('SeriesName')} S{s:02}E{e:02}"})
+                s, e = it["ParentIndexNumber"], it["IndexNumber"]
+                span = max(0, (it.get("IndexNumberEnd") or e) - e)  # one file with several episodes (S01E01-E02): all of them count
+                show = series_ids(it["SeriesId"])
+                to.append({"media": "tv", "ids": show.get("ProviderIds") or {}, "name": show.get("Name") or it.get("SeriesName"),
+                           "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span,
+                           "aired": (it.get("PremiereDate") or "")[:10] or None, "episode_title": it.get("Name"), "at": at,
+                           "label": f"{it.get('SeriesName')} S{s:02}E{e:02}" + (f"-E{e + span:02}" if span else "")})
         if len(items) < PAGE:
             return plays[::-1] + dateless
         start += PAGE
@@ -163,16 +177,21 @@ FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays,
 
 def send(watchlink, key, play, dry_run):
     ref = metadb_ref(play["ids"])
-    if not ref:
-        log(f"  skipped {play['label']}: the media server has no TMDB, IMDb, TheTVDB or AniDB id for it")
+    if ref == "search" and not play.get("name"):
+        log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
         return
-    body = {"season": play["season"], "episode": play["episode"]} if play["media"] == "tv" else {}
+    body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
+    if play.get("name"):
+        body["name"] = play["name"]
+    year = str(play.get("year") or "")
+    if year.isdigit() and 1870 <= int(year) <= 2100:
+        body["year"] = int(year)
     if play["at"]:
         body["watched_at"] = iso(play["at"])
     if play.get("aired"):  # lets the server find the TMDB episode whatever the numbering (see server.match_aired)
-        body.update(aired=play["aired"][:10], title=play.get("title") or "")
+        body.update(aired=play["aired"][:10], episode_title=play.get("episode_title") or "")
     if dry_run:
-        log(f"  [dry run] would log {play['label']} ({play['media']}/{ref}, {body.get('watched_at', 'no date')})")
+        log(f"  [dry run] would log {play['label']} ({play['media']}/{ref if ref != 'search' else 'by title: ' + play['name']}, {body.get('watched_at', 'no date')})")
         return
     for _ in range(30):
         req = urllib.request.Request(f"{watchlink}/api/watched/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",

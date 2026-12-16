@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -49,17 +50,29 @@ SEASONS = {  # TMDB's air dates: weekly from the premiere
 }
 MOVIE = {"tmdb_id": 550, "title": "Fight Club", "poster_path": "/fc.jpg", "release_date": "1999-10-15", "runtime": 139}
 
-PLEX_HISTORY = [  # newest first, as asked for
-    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 0, "index": 1,
-     "originallyAvailableAt": "2012-03-30", "viewedAt": 1735849000},
-    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 1, "index": 3, "ratingKey": "203",
-     "title": "What Is Dead May Never Die", "viewedAt": 1735848500},
-    {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 2, "index": 2, "viewedAt": 1735848000},
-    {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 0, "index": 1, "viewedAt": 1735840000},
-    {"type": "movie", "ratingKey": "99", "title": "Deleted Movie", "viewedAt": 1735800000},
-    {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 1, "index": 1, "viewedAt": 1735700000},
+REMAKE = {"tmdb_id": 999, "name": "Game of Thrones", "first_air_date": "2026-03-01", "number_of_episodes": 8, "episode_run_time": [60],
+          "seasons": [{"season_number": 1, "episode_count": 8}]}
+
+def ep(show_key, show, s, e, viewed, **kw):
+    return {"type": "episode", "grandparentKey": f"/library/metadata/{show_key}", "grandparentTitle": show, "parentIndex": s, "index": e,
+            "viewedAt": viewed, **kw}
+
+PLEX_HISTORY = [  # newest first, as asked for. Show 10 has ids; 20, 30 and 40 have none (a third-party agent, a local one).
+    ep(10, "Game of Thrones", 3, 1, 1735849700),                                   # S3: not on TMDB, no date -> not counted
+    ep(40, "Game of Thrones", 1, 1, 1735849600, originallyAvailableAt="1999-01-01"),  # no show aired that day -> skipped
+    ep(30, "Game of Thrones", 1, 4, 1735849500, originallyAvailableAt="2012-04-22"),  # no year: the air date picks the 2011 show -> S02E04
+    ep(20, "Game of Thrones (2011)", 0, 1, 1735849000, originallyAvailableAt="2012-03-30"),  # TMDB's special that day -> not counted
+    ep(20, "Game of Thrones (2011)", 1, 3, 1735848500, ratingKey="203", title="What Is Dead May Never Die"),  # date from the episode -> S02E03
+    ep(10, "Game of Thrones", 2, 2, 1735848000),
+    ep(10, "Game of Thrones", 0, 1, 1735840000),                                   # a special -> not counted
+    {"type": "movie", "ratingKey": "99", "title": "Deleted Movie", "viewedAt": 1735800000},  # gone from Plex, no match on MetaDB -> skipped
+    ep(10, "Game of Thrones", 1, 1, 1735700000),
 ]
-JELLYFIN_ITEMS = [
+JELLYFIN_ITEMS = [  # newest played first
+    {"Type": "Movie", "Name": "Fight Club", "ProviderIds": {}, "UserData": {"LastPlayedDate": "2025-01-03T12:30:00.0000000Z"}},  # two Fight Clubs, no year -> skipped
+    {"Type": "Movie", "Name": "Fight Club", "ProductionYear": 1999, "ProviderIds": {"AniDB": "1"}, "UserData": {"LastPlayedDate": "2025-01-03T12:00:00.0000000Z"}},
+    {"Type": "Episode", "Name": "Garden of Bones", "SeriesId": "s1", "SeriesName": "Game of Thrones", "ParentIndexNumber": 2, "IndexNumber": 5,
+     "IndexNumberEnd": 6, "PremiereDate": "2012-04-29T00:00:00.0000000Z", "UserData": {"LastPlayedDate": "2025-01-03T11:00:00.0000000Z"}},
     {"Type": "Movie", "Name": "Fight Club", "ProviderIds": {"Imdb": "tt0137523"}, "UserData": {"LastPlayedDate": "2025-01-03T10:00:00.0000000Z"}},
     {"Type": "Movie", "Name": "Marked by hand", "ProviderIds": {"Tmdb": "550"}, "UserData": {}},
 ]
@@ -75,9 +88,14 @@ class Fakes(BaseHTTPRequestHandler):
         if p.startswith("/api/v1/"):  # MetaDB
             if self.headers.get("Authorization") != f"Bearer {KEY}":
                 return self.json(401, {"error": {"code": "invalid_api_key", "message": "nope"}})
-            known = {"/api/v1/tv/1399": {"id": "t87", **SHOW}, "/api/v1/tv/tvdb-121361": {"id": "t87", **SHOW}, "/api/v1/tv/anidb-5": {"id": "t87", **SHOW},
+            got, remake, fc = {"id": "t87", **SHOW}, {"id": "t999", **REMAKE}, {"id": "m1042", **MOVIE}
+            known = {"/api/v1/tv/1399": got, "/api/v1/tv/t87": got, "/api/v1/tv/tvdb-121361": got, "/api/v1/tv/t999": remake,
+                     "/api/v1/movie/imdb-tt0137523": fc, "/api/v1/movie/550": fc, "/api/v1/movie/m1042": fc,
                      **{f"/api/v1/tv/1399/season/{n}": {"episodes": eps} for n, eps in SEASONS.items()},
-                     "/api/v1/movie/imdb-tt0137523": {"id": "m1042", **MOVIE}, "/api/v1/movie/550": {"id": "m1042", **MOVIE}}
+                     "/api/v1/tv/999/season/1": {"episodes": [{"episode_number": i, "air_date": str(date(2026, 3, 1) + timedelta(weeks=i - 1))} for i in range(1, 9)]}}
+            searches = {("tv", "Game of Thrones"): [remake, got], ("movie", "Fight Club"): [fc, {"id": "m77", "tmdb_id": 77, "title": "Fight Club", "release_date": "2023-05-01"}]}
+            if p.startswith("/api/v1/search/"):
+                return self.json(200, {"results": searches.get((p.rsplit("/", 1)[1], q.get("q")), [])})
             return self.json(200, known[p]) if p in known else self.json(404, {"error": {"code": "not_found", "message": "No title with that id."}})
         if p == "/status/sessions/history/all":
             assert self.headers.get("X-Plex-Token") == "plextoken" and q["accountID"] == "1"
@@ -85,8 +103,10 @@ class Fakes(BaseHTTPRequestHandler):
             return self.json(200, {"MediaContainer": {"Metadata": PLEX_HISTORY[start:start + size]}})
         if p == "/library/metadata/10":
             return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 1, "Guid": [{"id": "tvdb://121361"}, {"id": "tmdb://1399"}]}]}})
-        if p == "/library/metadata/20":  # the legacy HAMA agent: AniDB numbering, one AniDB entry per season
-            return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 2, "guid": "com.plexapp.agents.hama://anidb-5?lang=en"}]}})
+        if p == "/library/metadata/20":  # a third-party agent (HAMA): its ids aren't read; the title carries the year
+            return self.json(200, {"MediaContainer": {"Metadata": [{"year": 2011, "guid": "com.plexapp.agents.hama://anidb-5?lang=en"}]}})
+        if p in ("/library/metadata/30", "/library/metadata/40"):  # Plex's local agent: no ids, no year
+            return self.json(200, {"MediaContainer": {"Metadata": [{"guid": "local://30"}]}})
         if p == "/library/metadata/203":  # an episode: its air date, when the history row doesn't carry it
             return self.json(200, {"MediaContainer": {"Metadata": [{"originallyAvailableAt": "2012-04-15"}]}})
         if p.startswith("/library/metadata/"):
@@ -94,6 +114,8 @@ class Fakes(BaseHTTPRequestHandler):
         if p == "/Users":
             assert self.headers.get("X-Emby-Token") == "jfkey"
             return self.json(200, [{"Name": "Someone", "Id": "u0"}, {"Name": "Jake", "Id": "u1"}])
+        if p == "/Users/u1/Items/s1":  # a series Jellyfin couldn't match: a name and a year only
+            return self.json(200, {"Name": "Game of Thrones", "ProductionYear": 2011, "ProviderIds": {}})
         if p == "/Users/u1/Items":
             start, size = int(q["StartIndex"]), int(q["Limit"])
             return self.json(200, {"Items": JELLYFIN_ITEMS[start:start + size]})
@@ -155,22 +177,37 @@ class EndToEnd(unittest.TestCase):
             return c.execute(sql).fetchall()
 
     def test_sync(self):
-        cfg, state = self.cfg(), {}
-        bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
+        cfg, state, said = self.cfg(), {}, []
+        with mock.patch.object(bot, "log", side_effect=said.append):
+            bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
+        said = "\n".join(said)
         self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 13), (1042, "completed", 1)], "AniDB entry 5 episode 3 aired with TMDB S02E03: the 13th")
+                         [(87, "watching", 16), (1042, "completed", 1)], "never the 2026 remake")
+        for line in ("logged Game of Thrones S01E01 -> t87",
+                     "skipped Deleted Movie: No movie on MetaDB matches 'Deleted Movie'",
+                     "Game of Thrones S00E01: not counted, specials aren't counted",
+                     "logged Game of Thrones (2011) S01E03 -> t87",            # found by title and year, then by air date: S02E03
+                     "Game of Thrones (2011) S00E01: not counted, specials",   # aired with TMDB's special
+                     "logged Game of Thrones S01E04 -> t87",                   # no year: the air date ruled the remake out -> S02E04
+                     "skipped Game of Thrones S01E01: No show on MetaDB matches 'Game of Thrones' with an episode that aired then",
+                     "Game of Thrones S03E01: not counted, TMDB doesn't list that episode",
+                     "logged Game of Thrones S02E05-E06 -> t87",               # one file, two episodes, found by title: 15 and 16
+                     "logged Fight Club -> m1042",
+                     "skipped Fight Club: No movie on MetaDB matches 'Fight Club'"):  # two of them and no year: not guessed
+            self.assertIn(line, said)
         got = self.rows("SELECT episode, minutes, to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 87 ORDER BY episode")
-        self.assertEqual(len(got), 13)
+        self.assertEqual([g[0] for g in got], list(range(1, 17)))
         self.assertEqual(got[0], (1, 57, "2025-01-01"), "S01E01 on the day Plex says")
         self.assertEqual(got[1][2], "2025-01-02", "S01E02 to S02E02 filled in on the day S02E02 was watched")
+        self.assertEqual(got[15][2], "2025-01-03", "S02E06, from the two-episode file")
         self.assertEqual(self.rows("SELECT name, image_path FROM entity WHERE id = 87"), [("Game of Thrones", "/got.jpg")])
         self.assertEqual(self.rows("SELECT count(*) FROM watchlist"), [(0,)], "watched titles leave the watchlist")
         self.assertEqual(self.rows("SELECT to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 1042"),
-                         [("2025-01-03",)], "dated plays go first, so the hand-marked copy changes nothing")
+                         [("2025-01-03",)], "dated plays go first, so later copies change nothing")
         self.assertTrue(self.rows("""SELECT "lastRequest" IS NOT NULL FROM apikey""")[0][0])
         with open(bot.STATE) as f:
             saved = json.load(f)
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:16:40Z", "undated": False})
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:28:20Z", "undated": False}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.
         before = self.rows("SELECT count(*) FROM watch_event")

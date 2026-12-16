@@ -19,7 +19,13 @@ class Units(unittest.TestCase):
 
     def test_facts(self):
         self.assertEqual(server.facts("tv", GOT, 2, 10), (20, 20, 57))
-        self.assertEqual(server.facts("tv", GOT, 3, 1), (20, 20, 57), "past the end: capped at the total")
+        self.assertEqual(server.facts("tv", GOT, 3, 1)[0], 0, "a season TMDB doesn't have: not counted, not completed")
+        self.assertEqual(server.facts("tv", GOT, 2, 11)[0], 0, "past the season's end")
+        self.assertEqual(server.facts("tv", GOT, 1, 15)[0], 15, "season 1 past its end: numbered from the start")
+        self.assertEqual(server.facts("tv", GOT, 1, 21)[0], 0, "but not past the show's end")
+        self.assertEqual(server.facts("tv", GOT, 2, 5, span=1)[0], 16, "S02E05-E06 in one file")
+        self.assertEqual(server.facts("tv", GOT, 2, 10, span=3)[0], 20, "a span past the end stops at the end")
+        self.assertEqual(server.facts("tv", GOT, 0, 1)[0], 0, "specials")
         self.assertEqual(server.facts("movie", {"runtime": 139}, 0, 0), (1, 1, 139))
 
     def test_read_play(self):
@@ -41,15 +47,16 @@ class Units(unittest.TestCase):
                          {"imdb": "tt0944947", "tmdb": "1399", "tvdb": "121361"})
         self.assertEqual(bot.plex_ids({"guid": "com.plexapp.agents.themoviedb://550?lang=en"}), {"tmdb": "550"})
         self.assertEqual(bot.plex_ids({"guid": "com.plexapp.agents.thetvdb://81189?lang=en"}), {"tvdb": "81189"})
-        self.assertEqual(bot.plex_ids({"guid": "com.plexapp.agents.hama://anidb-23?lang=en"}), {"anidb": "23"})
+        self.assertEqual(bot.plex_ids({"guid": "com.plexapp.agents.hama://anidb-23?lang=en"}), {}, "third-party agents aren't read")
+        self.assertEqual(bot.plex_ids({"guid": "com.plexapp.agents.hama://tvdb-81189?lang=en"}), {})
         self.assertEqual(bot.plex_ids({"guid": "plex://movie/5d776825880197001ec967c4"}), {})
 
     def test_metadb_ref(self):
         self.assertEqual(bot.metadb_ref({"Tmdb": "550", "Imdb": "tt0137523"}), "550")
         self.assertEqual(bot.metadb_ref({"Imdb": "tt0137523"}), "imdb-tt0137523")
         self.assertEqual(bot.metadb_ref({"Tvdb": "81189", "Tmdb": ""}), "tvdb-81189")
-        self.assertEqual(bot.metadb_ref({"AniDB": "23"}), "anidb-23")
-        self.assertIsNone(bot.metadb_ref({"Tmdb": "abc"}))
+        self.assertEqual(bot.metadb_ref({"AniDB": "23"}), "search", "plugin ids aren't used: found by title")
+        self.assertEqual(bot.metadb_ref({"Tmdb": "abc"}), "search")
 
     def test_match_aired(self):
         eps = [("2011-04-17", 1, 1, "Winter Is Coming"), ("2011-04-24", 1, 2, "The Kingsroad"),

@@ -6,7 +6,7 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 - **History import** on the first run: everything, from a date, or nothing
 - **Keeps syncing** new plays every few minutes after that
 - **Several people**: one profile per person, each to their own MetaDB account
-- **Anime matching by air date**: AniDB, TheTVDB or absolute numbering lands on the right TMDB episode
+- **Its own matching, nothing to install**: no agents or plugins on your media server; anime and any numbering land on the right TMDB episode
 - **Dry run** to see what would be sent before anything is
 - **Docker**, set up with one config file
 
@@ -27,19 +27,30 @@ How a play counts on MetaDB:
 - **A watched title leaves your watchlist**, as on the site.
 - **Imported plays keep their dates**, so an import doesn't flood this week's "Most watched".
 
-## Anime
+## Matching
 
-MetaDB counts a show's episodes by TMDB's seasons, but media servers often number anime another way. AniDB lists every season as its own entry, numbered from 1 (Plex's HAMA agent, Jellyfin's AniDB plugin). TheTVDB, and so Sonarr's file names, often splits seasons differently from TMDB. And some files are numbered absolutely.
+Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo have out of the box, so there's no agent, plugin or extra install on your media server (HAMA and similar aren't needed or read).
 
-What doesn't change between databases is the day an episode first aired. So the bot sends each episode's air date and title, which Plex, Emby, Jellyfin and Silo already have, and the server finds the TMDB episode that aired that day in MetaDB's own season lists:
+**Which title.** It uses the TMDB, TheTVDB or IMDb ID from your server's own metadata. Without one (an unmatched item, a local or third-party agent), it searches MetaDB by title and year. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year. Anything unproven is skipped and named in the log, never guessed.
 
-- **AniDB's "Season 2" entry, episode 3**, aired 15 April, becomes TMDB S02E03, the one that aired 15 April.
-- **A day either side counts** if nothing aired that exact day, because anime often airs past midnight in Japan.
-- **Several episodes the same day** (a double premiere, a season released at once): the one with the same title wins, else the same numbers, else the first.
-- **Specials that TMDB lists as regular episodes count**, and regular episodes that TMDB lists as specials don't.
-- **No air date, or nothing aired then:** the play keeps the numbering it came with.
+**Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: AniDB-style entries per season, TheTVDB's (Sonarr's) seasons, absolute numbers. The air date doesn't change between databases, so each play is matched to the TMDB episode that aired the same day, in MetaDB's own season lists.
 
-It needs nothing extra: no mapping files and no other site. It works the same for shows that aren't anime. MetaDB's season lists are fetched once per show and kept for 6 hours.
+| Case | What happens |
+| --- | --- |
+| Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03 |
+| Aired past midnight in Japan (dates a day apart) | A day either side counts, if nothing aired that exact day |
+| Double premiere, or a whole season released at once | The same title wins, then the same numbers, then the first that day |
+| One file with two episodes (S01E05-E06) | Both count (Emby, Jellyfin, Silo) |
+| A special that TMDB lists as a regular episode, or the reverse | TMDB decides: its regular episodes count, its specials don't |
+| No air date on your server | Your server's numbering, if TMDB has that episode; season 1 past its end counts from the start (absolute numbering) |
+| An episode TMDB doesn't list yet (a new season) | Not counted, rather than marking the show finished |
+| A title with a suffix ("The Office (US)", "Doctor Who (2005)") | Searched without it |
+| Two shows with the same name and no year | The air date decides; if neither aired then, skipped |
+| Same movie title twice and no year | Skipped |
+| Deleted from your server | Found by title if it can be proven, else skipped |
+| Watched again, or sent twice | Changes nothing: progress only moves forward |
+
+MetaDB's season lists and search results are kept for 6 hours, so a long show costs its season count in API calls once (One Piece: about 22).
 
 ## Set up the bot (homelab)
 
@@ -115,10 +126,11 @@ The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `l
 ```
 POST /api/watched/{movie|tv}/{id}
 Authorization: Bearer <MetaDB API key>
-{"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "aired": "2012-04-29", "title": "The Old Gods and the New"}
+{"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "aired": "2012-04-29", "episode_title": "Garden of Bones",
+ "span": 0, "name": "Game of Thrones", "year": 2011}
 ```
 
-`aired` and `title` (optional) are the episode's first air date and title: with them, the TMDB episode that aired that day is logged, whatever `season` and `episode` say (see "Anime"). `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
+`aired` and `episode_title` (optional) find the TMDB episode that aired that day, whatever `season` and `episode` say; `span` counts more episodes in the same file (see "Matching"). `{id}` can be `search`: the title is then found by `name` and `year` and proven by `aired`. Otherwise `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
 
 ## Tests
 
@@ -134,6 +146,5 @@ The end-to-end test runs the bot against fake Plex and Jellyfin servers, through
 
 - **Ratings and reviews** from your media server aren't sent.
 - **Removing a play** on your media server doesn't remove it on MetaDB.
-- **Air dates are trusted.** An episode with no air date on your server keeps your server's numbering, and a wrong date on your server or on TMDB lands the play on the wrong episode.
-- **Shoko** series ids aren't used yet (only AniDB ids that Plex or Jellyfin show).
-- **Items deleted from Plex** keep their plays, but Plex no longer has their ids, so those plays are skipped.
+- **Air dates are trusted.** A wrong date on your server or on TMDB lands the play on the wrong episode.
+- **Plex and two-episode files:** Plex lists each part as its own episode, so each counts when Plex logs it.
