@@ -8,7 +8,8 @@ and logs the play in MetaDB's watch tracking tables (`library_entry`, `watch_eve
     POST /api/watched/{movie|tv}/{id}   Authorization: Bearer <MetaDB API key>
          {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z",   (all optional for a movie)
           "aired": "2012-04-15", "episode_title": "The Night Lands",          (to find the TMDB episode)
-          "span": 0, "name": "Game of Thrones", "year": 2011}                 (more episodes in the file; to find the title)
+          "span": 0, "name": "Game of Thrones", "year": 2011,                 (more episodes in the file; to find the title)
+          "numbering": "tvdb-default"}                                         (how the server numbers: see tmdb_episode)
     {id} can be "search": the title is then found by name and year (see identify).
     GET  /health
 """
@@ -171,6 +172,63 @@ def episodes(d, key):
             _episodes.clear()
         _episodes[tmdb_id] = (time.time() + TITLE_TTL, eps)
     return eps
+
+
+# TheTVDB's numbering (Sonarr's file names, Plex set to a TheTVDB order) through MetaDB's own episode orders, which
+# match every TheTVDB episode to its TMDB season and episode. They exist when MetaDB has TheTVDB switched on.
+
+NUMBERINGS = ("tmdb", "tvdb-default", "tvdb-dvd", "tvdb-absolute")  # tvdb-default: TheTVDB's aired order
+_orders, _orders_lock = {}, threading.Lock()
+
+
+def order_map(groups, absolute):
+    """{(season, episode) in an order: TMDB's (season, episode)}. An absolute order is one long season 1; others are
+    grouped by season ("Season 2", "Specials"), numbered by position. Episodes not matched to TMDB are left out."""
+    out = {}
+    if absolute:
+        groups = [{"name": "Season 1", "episodes": [e for g in groups for e in g.get("episodes") or []]}]
+    for g in groups:
+        name = (g.get("name") or "").strip()
+        number = re.search(r"(\d+)$", name)
+        season = 0 if re.fullmatch(r"(?i)specials?", name) else int(number[1]) if number else None
+        if season is None:
+            continue  # a group that isn't a season: no numbers to map from
+        for i, e in enumerate(g.get("episodes") or [], 1):
+            if isinstance(e.get("season"), int) and isinstance(e.get("episode"), int):
+                out[(season, i)] = (e["season"], e["episode"])
+    return out
+
+
+def tvdb_order(d, order, key):
+    """order_map of the show's TheTVDB `order` (cached); {} if MetaDB doesn't have it."""
+    tmdb_id = d.get("tmdb_id")
+    with _orders_lock:
+        hit = _orders.get((tmdb_id, order))
+    if hit and hit[0] > time.time():
+        return hit[1]
+    try:
+        groups = (api_get(f"/api/v1/tv/{tmdb_id}/orders/{order}", key).get("order") or {}).get("groups") or []
+    except Fail as f:
+        if f.status != 404:
+            raise
+        groups = []  # MetaDB without TheTVDB, or a show TheTVDB doesn't have
+    found = order_map(groups, order == "tvdb-absolute")
+    with _orders_lock:
+        if len(_orders) > 5000:
+            _orders.clear()
+        _orders[(tmdb_id, order)] = (time.time() + TITLE_TTL, found)
+    return found
+
+
+def tmdb_episode(d, key, season, episode, aired, ep_title, numbering):
+    """TMDB's (season, episode) for a play. Numbered by a TheTVDB order: that order first, then the air date. Otherwise
+    the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless the server
+    said it numbers by TMDB. None: keep the numbers as sent."""
+    by_date = lambda: match_aired(episodes(d, key), aired, ep_title, season, episode) if aired else None  # noqa: E731
+    by_order = lambda order: tvdb_order(d, order, key).get((season, episode))  # noqa: E731
+    if numbering and numbering.startswith("tvdb"):
+        return by_order(numbering) or by_date()
+    return by_date() or (None if numbering == "tmdb" else by_order("tvdb-default"))
 
 
 def _plain(name):
@@ -366,22 +424,24 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise Fail(400, "invalid_request", "Expected a JSON object.")
             season, episode, at = read_play(media, body)
-            aired, ep_title, name, year, span = (body.get(k) for k in ("aired", "episode_title", "name", "year", "span"))
+            aired, ep_title, name, year, span, numbering = (body.get(k) for k in ("aired", "episode_title", "name", "year", "span", "numbering"))
             try:
                 assert aired is None or re.fullmatch(r"\d{4}-\d{2}-\d{2}", aired) and date.fromisoformat(aired)
                 assert all(v is None or isinstance(v, str) and len(v) <= 500 for v in (ep_title, name))
                 assert year is None or type(year) is int and 1870 <= year <= 2100
                 assert span is None or type(span) is int and 0 <= span <= 50
+                assert numbering is None or numbering in NUMBERINGS
             except (AssertionError, TypeError, ValueError):
-                raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; episode_title, name: text; year: like 2011; span: 0 to 50")
+                raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; episode_title, name: text; year: like 2011; span: 0 to 50; "
+                           "numbering: " + ", ".join(NUMBERINGS))
             with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:  # shortcut: a connection per play; add a pool if one server takes many bots
                 user_id = user_for(conn, auth[1])
                 conn.commit()
                 if ref == "search":
                     ref = identify(media, name or "", year, aired, auth[1])
                 d = title(media, ref, auth[1])
-                if media == "tv" and aired and d.get("tmdb_id"):
-                    season, episode = match_aired(episodes(d, auth[1]), aired, ep_title or "", season, episode) or (season, episode)
+                if media == "tv" and d.get("tmdb_id"):
+                    season, episode = tmdb_episode(d, auth[1], season, episode, aired, ep_title or "", numbering) or (season, episode)
                 progress = mark_watched(conn, user_id, media, d, season, episode, at, span or 0)
             note = "specials aren't counted on MetaDB" if season == 0 else "TMDB doesn't list that episode (yet), so it isn't counted"
             self.answer(200, {"id": d["id"], "progress": progress} if progress is not None else {"id": d["id"], "progress": None, "note": note})

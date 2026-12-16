@@ -24,6 +24,11 @@ STATE = os.environ.get("WATCHLINK_STATE", os.path.join(os.path.dirname(CONFIG), 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
 SOURCES = ("plex", "emby", "jellyfin", "silo")
+# How a server numbers episodes, as the Watchlink server takes it. Plex's episode-order setting (old and new names):
+PLEX_ORDERS = {"aired": "tvdb-default", "tvdbAiring": "tvdb-default", "dvd": "tvdb-dvd", "tvdbDvd": "tvdb-dvd",
+               "absolute": "tvdb-absolute", "tvdbAbsolute": "tvdb-absolute", "tmdbAiring": "tmdb"}
+# The config's `numbering` for Emby, Jellyfin and Silo, which number by file name:
+NUMBERINGS = {"tvdb": "tvdb-default", "tvdb-dvd": "tvdb-dvd", "tvdb-absolute": "tvdb-absolute", "tmdb": "tmdb"}
 
 
 def log(msg):
@@ -85,7 +90,18 @@ def plex_ids(item):
 def plex_plays(src, since, undated):
     url, headers = src["url"].rstrip("/"), {"X-Plex-Token": src["token"]}
     params = {"sort": "viewedAt:desc", "accountID": src.get("account_id", 1)}  # 1: the server's owner
-    meta = {}
+    meta, orders = {}, {}
+
+    def numbering(show_key):
+        """The show's episode order, else its library's (None if neither is set)."""
+        show = item(show_key)
+        order, section = show.get("showOrdering"), show.get("librarySectionID")
+        if not order and section:
+            if section not in orders:
+                prefs = get_json(f"{url}/library/sections/{section}/prefs", headers).get("MediaContainer", {}).get("Setting") or []
+                orders[section] = next((p.get("value") for p in prefs if p.get("id") == "showOrdering"), None)
+            order = orders[section]
+        return PLEX_ORDERS.get(order)
 
     def item(key):
         if key and key not in meta:
@@ -113,6 +129,7 @@ def plex_plays(src, since, undated):
                 show = str(r.get("grandparentRatingKey") or r.get("grandparentKey", "")).rsplit("/", 1)[-1]
                 aired = r.get("originallyAvailableAt") or item(r.get("ratingKey")).get("originallyAvailableAt")
                 plays.append({"media": "tv", "ids": plex_ids(item(show)), "name": r.get("grandparentTitle"), "year": item(show).get("year"),
+                              "numbering": numbering(show),
                               "season": r["parentIndex"], "episode": r["index"], "aired": aired, "episode_title": r.get("title"), "at": at,
                               "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
         if len(rows) < PAGE:
@@ -161,7 +178,7 @@ def jellyfin_plays(src, since, undated):
                 span = max(0, (it.get("IndexNumberEnd") or e) - e)  # one file with several episodes (S01E01-E02): all of them count
                 show = series_ids(it["SeriesId"])
                 to.append({"media": "tv", "ids": show.get("ProviderIds") or {}, "name": show.get("Name") or it.get("SeriesName"),
-                           "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span,
+                           "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span, "numbering": NUMBERINGS.get(src.get("numbering")),
                            "aired": (it.get("PremiereDate") or "")[:10] or None, "episode_title": it.get("Name"), "at": at,
                            "label": f"{it.get('SeriesName')} S{s:02}E{e:02}" + (f"-E{e + span:02}" if span else "")})
         if len(items) < PAGE:
@@ -181,6 +198,8 @@ def send(watchlink, key, play, dry_run):
         log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
         return
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
+    if play.get("numbering"):
+        body["numbering"] = play["numbering"]
     if play.get("name"):
         body["name"] = play["name"]
     year = str(play.get("year") or "")
@@ -264,6 +283,8 @@ def load_config(path):
                 problems.append(f"{name}/plex: token (your X-Plex-Token)")
             elif t != "plex" and not s.get("api_key"):
                 problems.append(f"{name}/{t}: api_key (Dashboard → API Keys)")
+            elif s.get("numbering") is not None and (t == "plex" or s["numbering"] not in NUMBERINGS):
+                problems.append(f"{name}/{t}: numbering is " + ("set in Plex itself (the show's or library's episode order)" if t == "plex" else ", ".join(NUMBERINGS)))
     if problems:
         raise SystemExit(f"{path} needs fixing:\n  " + "\n  ".join(problems))
     cfg["watchlink_url"] = cfg["watchlink_url"].rstrip("/")

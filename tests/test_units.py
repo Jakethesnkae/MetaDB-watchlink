@@ -1,5 +1,6 @@
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -71,6 +72,24 @@ class Units(unittest.TestCase):
         self.assertEqual(m(eps, "2012-04-01", "", 2, 2), (2, 2), "same day, no title: the same numbers")
         self.assertEqual(m(eps, "2012-04-01", "", 7, 7), (2, 1), "else the first that day")
         self.assertIsNone(m(eps, "2015-01-01", "", 1, 1))
+
+    def test_order_map(self):
+        e = lambda s, n: {"season": s, "episode": n}  # noqa: E731
+        groups = [{"name": "Specials", "episodes": [e(0, 1)]}, {"name": "Season 1", "episodes": [e(1, 1), e(1, 2)]},
+                  {"name": "Season 2", "episodes": [{"season": None, "episode": None}, e(2, 1)]}, {"name": "Story arcs", "episodes": [e(1, 1)]}]
+        self.assertEqual(server.order_map(groups, absolute=False), {(0, 1): (0, 1), (1, 1): (1, 1), (1, 2): (1, 2), (2, 2): (2, 1)},
+                         "unmatched episodes keep their place but aren't mapped; groups that aren't seasons are left out")
+        self.assertEqual(server.order_map(groups[1:3], absolute=True), {(1, 1): (1, 1), (1, 2): (1, 2), (1, 4): (2, 1)}, "absolute: one long season 1")
+
+    def test_tmdb_episode_order(self):
+        d = {"tmdb_id": 1}
+        with mock.patch.object(server, "tvdb_order", return_value={(3, 1): (2, 6)}), \
+             mock.patch.object(server, "episodes", return_value=[("2012-05-13", 2, 7, "")]):
+            self.assertEqual(server.tmdb_episode(d, "k", 3, 1, "2012-05-13", "", "tvdb-default"), (2, 6), "TheTVDB numbering: its order first")
+            self.assertEqual(server.tmdb_episode(d, "k", 3, 1, "2012-05-13", "", None), (2, 7), "unknown numbering: the air date first")
+            self.assertEqual(server.tmdb_episode(d, "k", 3, 1, None, "", None), (2, 6), "no air date: TheTVDB's aired order")
+            self.assertIsNone(server.tmdb_episode(d, "k", 3, 1, None, "", "tmdb"), "numbered by TMDB: kept as sent")
+            self.assertEqual(server.tmdb_episode(d, "k", 2, 7, "2012-05-13", "", "tvdb-default"), (2, 7), "not in the order: the air date")
 
     def test_parse_time(self):
         self.assertEqual(bot.parse_time("2024-05-01T20:11:43.1234567Z"), datetime(2024, 5, 1, 20, 11, 43, 123456, tzinfo=timezone.utc))
