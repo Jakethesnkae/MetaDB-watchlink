@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#060914">
 <title>MetaDB Watchlink</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2314b8a6'/%3E%3Cpath d='M12 9.5v13l10.5-6.5z' fill='%23060914'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%230e1016'/%3E%3Cpath fill='%23f6b23c' d='M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #060914; --side: #080c1a; --panel: #0d1324; --panel2: #121a2f; --line: #1d2640; --text: #e6e9f2; --muted: #8b95ad;
@@ -24,6 +24,8 @@
   .brand { display: flex; gap: 12px; align-items: center; padding: 0 8px 26px; }
   .brand svg { flex: none; }
   .brand b { display: block; font-size: 18px; letter-spacing: -.01em; }
+  .brand .wordmark { font-size: 21px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+  .brand .wordmark span { color: #f6b23c; }  /* MetaDB's wordmark, as on metadb.net */
   .brand small { display: block; color: var(--muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
   .side nav a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; color: var(--muted); text-decoration: none; border: 1px solid transparent; margin-bottom: 2px; }
   .side nav a:hover { color: var(--text); background: var(--panel); }
@@ -114,8 +116,8 @@
 <body>
 <aside class="side" id="side" aria-label="Menu">
   <div class="brand">
-    <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="12" fill="#2dd4bf"/><path d="M16 12.5v17L29.5 21z" fill="#060914"/><circle cx="31" cy="31" r="6.5" fill="#060914"/><path d="M28.2 31.2l2 2 3.6-4" stroke="#2dd4bf" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <div><b>Watchlink</b><small>MetaDB sync</small></div>
+    <svg width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="MetaDB"><rect width="48" height="48" rx="10" fill="#0e1016"/><rect x=".5" y=".5" width="47" height="47" rx="9.5" fill="none" stroke="#2a3142"/><path fill="#f6b23c" d="M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z"/></svg>
+    <div><b class="wordmark">Meta<span>DB</span></b><small>Watchlink</small></div>
   </div>
   <nav>
     <a href="#dashboard" data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Dashboard</a>
