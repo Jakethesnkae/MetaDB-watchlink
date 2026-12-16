@@ -10,3 +10,5 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}" # the owner of ./config, so the bot can save where it's up to
     volumes:
       - ./config:/config
+    ports:
+      - "8091:8091" # the web UI: http://<this machine>:8091

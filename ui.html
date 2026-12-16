@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#060914">
+<title>MetaDB Watchlink</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2314b8a6'/%3E%3Cpath d='M12 9.5v13l10.5-6.5z' fill='%23060914'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #060914; --side: #080c1a; --panel: #0d1324; --panel2: #121a2f; --line: #1d2640; --text: #e6e9f2; --muted: #8b95ad;
+    --accent: #2dd4bf; --accent-dim: rgba(45, 212, 191, .12); --accent-text: #04201c;
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #a78bfa; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; background: radial-gradient(900px 500px at 85% -10%, rgba(45,212,191,.08), transparent 60%), var(--bg); }
+  a { color: var(--accent); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Sidebar */
+  .side { position: fixed; inset: 0 auto 0 0; width: 264px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 22px 16px; z-index: 20; transition: transform .2s ease; }
+  .brand { display: flex; gap: 12px; align-items: center; padding: 0 8px 26px; }
+  .brand svg { flex: none; }
+  .brand b { display: block; font-size: 18px; letter-spacing: -.01em; }
+  .brand small { display: block; color: var(--muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+  .side nav a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; color: var(--muted); text-decoration: none; border: 1px solid transparent; margin-bottom: 2px; }
+  .side nav a:hover { color: var(--text); background: var(--panel); }
+  .side nav a[aria-current="page"] { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  .side nav a[aria-current="page"] svg { color: var(--accent); }
+  .side nav svg { width: 19px; height: 19px; flex: none; }
+  .side .group { color: var(--muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; padding: 22px 12px 8px; }
+  .side footer { margin-top: auto; border-top: 1px solid var(--line); padding: 14px 8px 0; color: var(--muted); font-size: 13px; }
+  .backdrop { display: none; }
+
+  /* Top bar and content */
+  .wrap { margin-left: 264px; }
+  .top { position: sticky; top: 0; z-index: 10; display: flex; gap: 12px; align-items: center; padding: 14px 28px; background: rgba(6, 9, 20, .82); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 17px; margin: 0; }
+  .menu { display: none; background: none; border: 1px solid var(--line); border-radius: 9px; padding: 6px; }
+  .grow { flex: 1; }
+  .pill { font-size: 13px; padding: 3px 11px; border-radius: 999px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+  .pill.live { color: var(--accent); border-color: rgba(45,212,191,.4); }
+  .btn { border: 1px solid var(--line); background: var(--panel2); padding: 7px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  .btn.small { padding: 3px 10px; font-size: 13px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  main { padding: 24px 28px 48px; max-width: 1180px; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px; }
+  .panel h2 { font-size: 15px; margin: 0 0 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .panel h2 small { color: var(--muted); font-weight: 400; }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .stat b { display: block; font-size: 26px; letter-spacing: -.02em; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  .err { color: var(--bad); font-size: 13px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); white-space: nowrap; }
+  .logged { color: var(--ok); } .not_counted { color: var(--warn); } .skipped { color: var(--bad); } .preview { color: var(--info); }
+  .counts span { margin-right: 10px; white-space: nowrap; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .filters .btn { border-radius: 999px; padding: 4px 13px; font-size: 13px; }
+  .filters .btn[aria-pressed="true"] { background: var(--accent-dim); color: var(--accent); border-color: rgba(45,212,191,.4); }
+  input[type=search], input[type=text], select { padding: 7px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+  input[type=search] { min-width: 220px; }
+  .event { display: grid; grid-template-columns: 96px 1fr auto; gap: 2px 14px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .event:last-child { border-bottom: 0; }
+  .event .when { color: var(--muted); font-size: 13px; }
+  .event .what { font-weight: 500; }
+  .event .why { grid-column: 2 / 4; color: var(--muted); font-size: 13px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  textarea { width: 100%; min-height: 62vh; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); resize: vertical; }
+  pre.logs { margin: 0; max-height: 70vh; overflow: auto; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: #c8cfdf; }
+  .msg { margin-left: 12px; font-size: 14px; white-space: pre-wrap; }
+  .msg.bad { color: var(--bad); } .msg.good { color: var(--ok); }
+  .empty { color: var(--muted); padding: 10px 0; }
+  .form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .about p, .about li { color: #c8cfdf; max-width: 70ch; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 900px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .side { transform: translateX(-100%); width: min(80vw, 300px); }
+    body.open .side { transform: none; }
+    body.open .backdrop { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(2, 4, 10, .55); backdrop-filter: blur(6px); }
+    .wrap { margin-left: 0; }
+    .menu { display: inline-flex; }
+    .top { padding: 12px 16px; }
+    main { padding: 18px 16px 40px; }
+    .event { grid-template-columns: 1fr auto; } .event .when { grid-column: 1 / 3; } .event .why { grid-column: 1 / 3; }
+    .hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<aside class="side" id="side" aria-label="Menu">
+  <div class="brand">
+    <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="12" fill="#2dd4bf"/><path d="M16 12.5v17L29.5 21z" fill="#060914"/><circle cx="31" cy="31" r="6.5" fill="#060914"/><path d="M28.2 31.2l2 2 3.6-4" stroke="#2dd4bf" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><b>Watchlink</b><small>MetaDB sync</small></div>
+  </div>
+  <nav>
+    <a href="#dashboard" data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Dashboard</a>
+    <a href="#history" data-page="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>History</a>
+    <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Matches</a>
+    <a href="#logs" data-page="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></svg>Logs</a>
+    <div class="group">System</div>
+    <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
+    <a href="#about" data-page="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>About</a>
+  </nav>
+  <footer>MetaDB Watchlink <span id="version"></span></footer>
+</aside>
+<div class="backdrop" id="backdrop"></div>
+
+<div class="wrap">
+  <div class="top">
+    <button class="menu" id="menu" type="button" aria-label="Open the menu" aria-controls="side" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <h1 id="title">Dashboard</h1>
+    <span class="grow"></span>
+    <span id="state" class="pill" role="status" aria-live="polite">Loading…</span>
+    <span id="dry" class="pill" hidden>Dry run</span>
+    <button id="preview" class="btn hide-sm" type="button" title="Check what would be sent, without sending anything">Preview</button>
+    <button id="sync" class="btn primary" type="button">Sync now</button>
+  </div>
+
+  <main>
+    <section data-page="dashboard">
+      <div class="stats">
+        <div class="stat"><span>Logged</span><b id="n-logged" class="logged">0</b></div>
+        <div class="stat"><span>Not counted</span><b id="n-not_counted" class="not_counted">0</b></div>
+        <div class="stat"><span>Skipped</span><b id="n-skipped" class="skipped">0</b></div>
+        <div class="stat"><span>Next sync</span><b id="n-next">–</b></div>
+      </div>
+      <div id="profiles"></div>
+      <div class="panel"><h2>Latest <small>the last 8 plays</small></h2><div id="recent"></div></div>
+    </section>
+
+    <section data-page="history" hidden>
+      <div class="panel">
+        <div class="filters" role="group" aria-label="Show">
+          <button class="btn" type="button" data-result="" aria-pressed="true">All</button>
+          <button class="btn" type="button" data-result="logged" aria-pressed="false">Logged</button>
+          <button class="btn" type="button" data-result="not_counted" aria-pressed="false">Not counted</button>
+          <button class="btn" type="button" data-result="skipped" aria-pressed="false">Skipped</button>
+          <button class="btn" type="button" data-result="preview" aria-pressed="false">Preview</button>
+          <span class="grow"></span>
+          <input id="search" type="search" placeholder="Search titles and reasons" aria-label="Search titles and reasons">
+        </div>
+        <div id="events"></div>
+      </div>
+    </section>
+
+    <section data-page="matches" hidden>
+      <div class="panel">
+        <h2>Pinned matches <small>used before anything else</small></h2>
+        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span> or <span class="mono">imdb-tt…</span>. A pin applies to plays from then on; to redo past ones, delete the bot's <span class="mono">state.json</span> and it imports again (plays already logged don't change).</p>
+        <div class="form" id="matchform">
+          <label>Title on your server<input id="m-name" type="text" required size="28"></label>
+          <label>Kind<select id="m-media"><option value="tv">Show</option><option value="movie">Movie</option></select></label>
+          <label>MetaDB id<input id="m-id" type="text" required size="14" placeholder="t87"></label>
+          <button class="btn primary" id="m-add" type="button">Pin</button>
+          <span id="m-msg" class="msg" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="panel"><table><thead><tr><th>Title on your server</th><th>Kind</th><th>MetaDB</th><th></th></tr></thead><tbody id="matchrows"></tbody></table></div>
+    </section>
+
+    <section data-page="logs" hidden>
+      <div class="panel"><h2>Logs <small>newest first, the last 1,000 lines</small></h2><pre class="logs" id="logs"></pre></div>
+    </section>
+
+    <section data-page="settings" hidden>
+      <div class="panel">
+        <h2>config.toml <small id="confignote"></small></h2>
+        <p class="muted" style="margin-top:0">Checked before it's saved, and applied from the next sync. A new <span class="mono">ui_port</span> needs a restart.</p>
+        <textarea id="configtext" spellcheck="false" aria-label="config.toml" disabled></textarea>
+        <p><button id="save" type="button" class="btn primary" disabled>Save</button><span id="savemsg" class="msg" role="status" aria-live="polite"></span></p>
+      </div>
+    </section>
+
+    <section data-page="about" hidden>
+      <div class="panel about">
+        <h2>MetaDB Watchlink <small id="about-version"></small></h2>
+        <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers.</p>
+        <ul>
+          <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match pinned under Matches, or else the title and year, proven by an episode's air date.</li>
+          <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode.</li>
+          <li><b>Safe:</b> progress only moves forward, and nothing on MetaDB is ever removed. Anything that can't be proven is skipped and listed under History.</li>
+        </ul>
+        <p>Sending to <span class="mono" id="about-url"></span>. <a href="https://github.com/Jakethesnkae/MetaDB-watchlink" target="_blank" rel="noopener">Source and help on GitHub</a>.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RESULTS = { logged: "Logged", not_counted: "Not counted", skipped: "Skipped", preview: "Preview" };
+const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo" };
+const TITLES = { dashboard: "Dashboard", history: "History", matches: "Matches", logs: "Logs", settings: "Settings", about: "About" };
+let status = null, filter = "", page = "dashboard", matches = [];
+
+// Builds elements with their text set safely: titles come from media servers.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v; else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.round((Date.now() - Date.parse(iso)) / 1000), a = Math.abs(s);
+  const t = a < 60 ? `${a}s` : a < 3600 ? `${Math.round(a / 60)} min` : a < 86400 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} d`;
+  return s >= 0 ? `${t} ago` : `in ${t}`;
+}
+const day = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+  return body;
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+
+function renderStatus() {
+  const s = status;
+  $("state").textContent = s.syncing ? (s.syncing === "preview" ? "Previewing…" : "Syncing…") : "Idle";
+  $("state").classList.toggle("live", !!s.syncing);
+  $("n-next").textContent = s.syncing ? "now" : s.next_sync ? ago(s.next_sync) : "–";
+  $("dry").hidden = !s.dry_run;
+  $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url;
+  for (const id of ["sync", "preview", "m-add"]) {
+    $(id).disabled = !s.editable || (id !== "m-add" && !!s.syncing);
+    $(id).title = s.editable ? "" : "Set ui_password in config.toml to use this";
+  }
+  const total = { logged: 0, not_counted: 0, skipped: 0 };
+  s.profiles.forEach((p) => p.sources.forEach((src) => Object.keys(total).forEach((k) => { total[k] += src.counts[k] || 0; })));
+  Object.entries(total).forEach(([k, v]) => { $(`n-${k}`).textContent = v.toLocaleString(); });
+  $("profiles").replaceChildren(...s.profiles.map((p) => h("div", { class: "panel" },
+    h("h2", {}, p.name, h("small", {}, `first import: ${p.import}`)),
+    h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Server"), h("th", { class: "hide-sm" }, "Address"), h("th", {}, "Up to"), h("th", {}, "Plays"), h("th", { class: "hide-sm" }, "Checked"))),
+      h("tbody", {}, p.sources.map((src) => h("tr", {},
+        h("td", {}, h("strong", {}, SERVERS[src.type] || src.type), src.numbering ? h("div", { class: "muted mono" }, src.numbering) : null),
+        h("td", { class: "hide-sm mono" }, src.url),
+        h("td", {}, src.imported ? day(src.cursor) : h("span", { class: "muted" }, "not imported yet"), src.error ? h("div", { class: "err" }, src.error) : null),
+        h("td", { class: "counts" }, Object.keys(src.counts).length ? Object.entries(RESULTS).filter(([k]) => src.counts[k])
+          .map(([k, label]) => h("span", { class: k }, `${src.counts[k]} ${label.toLowerCase()}`)) : h("span", { class: "muted" }, "none yet")),
+        h("td", { class: "hide-sm muted" }, ago(src.checked)))))))));
+}
+
+function eventRow(e) {
+  const link = e.id && status ? h("a", { href: `${status.metadb_url}/${e.media}/${e.id}`, target: "_blank", rel: "noopener" }, "on MetaDB") : null;
+  const fix = status && status.editable && e.name && (e.result === "skipped" || e.result === "not_counted")
+    ? h("button", { class: "btn small", type: "button", onclick: () => pinFrom(e) }, "Pin a match") : null;
+  return h("div", { class: "event" },
+    h("div", { class: "when", title: e.at }, ago(e.at)),
+    h("div", { class: "what" }, e.label, " ", h("span", { class: "muted", style: "font-weight:400" }, `· ${SERVERS[e.source.split(":")[1]] || ""}`)),
+    h("div", {}, h("span", { class: `badge ${e.result}` }, RESULTS[e.result] || e.result)),
+    h("div", { class: "why" }, [e.detail, e.watched ? `watched ${day(e.watched)}` : null].filter(Boolean).join(" · "), link, fix));
+}
+
+async function refresh() {
+  try {
+    status = await api("/api/status");
+    renderStatus();
+    if (page === "dashboard" || page === "history") {
+      const events = await api(`/api/events?limit=${page === "history" ? 500 : 8}${page === "history" && filter ? `&result=${filter}` : ""}`);
+      const q = $("search").value.trim().toLowerCase();
+      const shown = page === "history" && q ? events.filter((e) => `${e.label} ${e.detail}`.toLowerCase().includes(q)) : events;
+      $(page === "history" ? "events" : "recent").replaceChildren(...(shown.length ? shown.map(eventRow)
+        : [h("div", { class: "empty" }, page === "history" ? "Nothing here yet." : "No plays yet. The first sync starts with the bot.")]));
+    }
+    if (page === "logs") $("logs").textContent = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
+  } catch (err) { $("state").textContent = `Can't reach the bot: ${err.message}`; }
+}
+
+async function loadMatches() {
+  matches = await api("/api/matches");
+  $("matchrows").replaceChildren(...(matches.length ? matches.map((m, i) => h("tr", {},
+    h("td", {}, m.name), h("td", {}, m.media === "tv" ? "Show" : "Movie"),
+    h("td", { class: "mono" }, status ? h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id) : m.id),
+    h("td", {}, status && status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((_, j) => j !== i)) }, "Remove") : null)))
+    : [h("tr", {}, h("td", { colspan: "4", class: "empty" }, "No pinned matches."))]));
+}
+async function saveMatches(next) {
+  $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";
+  try { await post("/api/matches", { matches: next }); $("m-msg").className = "msg good"; $("m-msg").textContent = "Saved."; await loadMatches(); return true; }
+  catch (err) { $("m-msg").className = "msg bad"; $("m-msg").textContent = err.message; return false; }
+}
+function pinFrom(e) {
+  location.hash = "#matches";
+  $("m-name").value = e.name; $("m-media").value = e.media; $("m-id").value = ""; $("m-id").focus();
+}
+$("m-add").addEventListener("click", async () => {
+  const m = { name: $("m-name").value.trim(), media: $("m-media").value, id: $("m-id").value.trim() };
+  const rest = matches.filter((x) => !(x.media === m.media && x.name.toLowerCase() === m.name.toLowerCase()));
+  if (await saveMatches([...rest, m])) { $("m-name").value = ""; $("m-id").value = ""; }
+});
+
+async function loadConfig() {
+  if (!status || !status.editable) {
+    $("confignote").textContent = "read-only: set ui_password in config.toml to edit it here";
+    $("configtext").disabled = true; $("save").disabled = true;
+    return;
+  }
+  try { $("configtext").value = (await api("/api/config")).text; $("configtext").disabled = false; $("save").disabled = false; $("confignote").textContent = ""; }
+  catch (err) { $("savemsg").className = "msg bad"; $("savemsg").textContent = err.message; }
+}
+$("save").addEventListener("click", async () => {
+  $("savemsg").className = "msg"; $("savemsg").textContent = "Checking…";
+  try { await post("/api/config", { text: $("configtext").value }); $("savemsg").className = "msg good"; $("savemsg").textContent = "Saved. It applies from the next sync."; refresh(); }
+  catch (err) { $("savemsg").className = "msg bad"; $("savemsg").textContent = err.message; }
+});
+
+function show() {
+  page = TITLES[location.hash.slice(1)] ? location.hash.slice(1) : "dashboard";
+  $("title").textContent = TITLES[page];
+  document.querySelectorAll("main section").forEach((s) => { s.hidden = s.dataset.page !== page; });
+  document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  setMenu(false);
+  if (page === "settings") loadConfig();
+  if (page === "matches") loadMatches().catch((err) => { $("m-msg").className = "msg bad"; $("m-msg").textContent = err.message; });
+  refresh();
+}
+function setMenu(open) { document.body.classList.toggle("open", open); $("menu").setAttribute("aria-expanded", String(open)); }
+$("menu").addEventListener("click", () => setMenu(!document.body.classList.contains("open")));
+$("backdrop").addEventListener("click", () => setMenu(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
+window.addEventListener("hashchange", show);
+document.querySelectorAll(".filters .btn").forEach((b) => b.addEventListener("click", () => {
+  filter = b.dataset.result;
+  document.querySelectorAll(".filters .btn").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  refresh();
+}));
+$("search").addEventListener("input", refresh);
+for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
+  $(id).addEventListener("click", async () => { try { await post(path); setTimeout(refresh, 800); } catch (err) { $("state").textContent = err.message; } });
+}
+
+show();
+setInterval(() => { if (page !== "settings" && page !== "matches") refresh(); }, 5000);
+</script>
+</body>
+</html>

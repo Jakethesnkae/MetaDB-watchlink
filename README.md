@@ -7,6 +7,7 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 - **Keeps syncing** new plays every few minutes after that
 - **Several people**: one profile per person, each to their own MetaDB account
 - **Its own matching, nothing to install**: no agents or plugins on your media server; anime and any numbering land on the right TMDB episode
+- **Web UI**: dashboard, history of every play and why, pinned matches, logs and settings, on port 8091
 - **Dry run** to see what would be sent before anything is
 - **Docker**, set up with one config file
 
@@ -80,6 +81,21 @@ MetaDB's season lists, episode orders and search results are kept for 6 hours, s
    ```
 
 The container runs as user `1000:1000`. If `./config` belongs to someone else, set `PUID` and `PGID` (for example in a `.env` file next to `compose.yml`). The bot saves its place in `config/state.json`. Delete that file to import again from the start (already-logged plays change nothing).
+
+### Web UI
+
+Open `http://<the machine running the bot>:8091`. It works on a phone too.
+
+| Page | What it's for |
+| --- | --- |
+| Dashboard | Totals, each server's status (how far it's got, errors, when it last checked), the latest plays, **Sync now** and **Preview** (a dry run you can look through) |
+| History | Every play: logged, not counted or skipped, and why, with a link to the title on MetaDB. Filter and search it |
+| Matches | Pin a title the bot skips or gets wrong to the right MetaDB title. **Pin a match** on a skipped play in History fills it in |
+| Logs | The bot's last 1,000 log lines |
+| Settings | Edit `config.toml`; it's checked before it's saved |
+| About | What it does and how it matches |
+
+Set `ui_password` in `config.toml` to use Sync now, Preview, Matches and Settings; without one the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History and pinned matches are kept in `config/events.json` and `config/matches.json`.
 
 ### Config
 

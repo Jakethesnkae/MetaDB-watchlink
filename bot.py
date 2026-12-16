@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import tomllib
 import urllib.error
@@ -21,6 +22,9 @@ from datetime import datetime, timezone
 
 CONFIG = os.environ.get("WATCHLINK_CONFIG", "/config/config.toml")
 STATE = os.environ.get("WATCHLINK_STATE", os.path.join(os.path.dirname(CONFIG), "state.json"))
+EVENTS_FILE = os.path.join(os.path.dirname(STATE), "events.json")
+MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
+VERSION = "1.0.0"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
 SOURCES = ("plex", "emby", "jellyfin", "silo")
@@ -31,8 +35,50 @@ PLEX_ORDERS = {"aired": "tvdb-default", "tvdbAiring": "tvdb-default", "dvd": "tv
 NUMBERINGS = {"tvdb": "tvdb-default", "tvdb-dvd": "tvdb-dvd", "tvdb-absolute": "tvdb-absolute", "tmdb": "tmdb"}
 
 
+LOG_LINES = []  # the newest 1000, for the web UI's Logs page
+
+
 def log(msg):
-    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    print(line, flush=True)
+    LOG_LINES.append(line)
+    del LOG_LINES[:-1000]
+
+
+# What the web UI (ui.py) shows: every play's outcome, and each source's status. Written by the sync loop.
+LOCK = threading.Lock()
+EVENTS = []  # oldest first, the newest MAX_EVENTS kept
+MAX_EVENTS = 2000
+STATUS = {"sources": {}, "syncing": None, "next_sync": None}
+
+
+def record(sid, play, result, detail="", metadb_id=None):
+    with LOCK:
+        EVENTS.append({"at": iso(datetime.now(timezone.utc)), "source": sid, "label": play["label"], "media": play["media"], "name": play.get("name"),
+                       "result": result, "detail": detail, "id": metadb_id, "watched": iso(play["at"]) if play.get("at") else None})
+        del EVENTS[:-MAX_EVENTS]
+
+
+def source_status(sid, **fields):
+    with LOCK:
+        STATUS["sources"].setdefault(sid, {}).update(fields)
+
+
+def save_events():
+    with LOCK:
+        data = json.dumps(EVENTS)
+    tmp = EVENTS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(data)
+    os.replace(tmp, EVENTS_FILE)
+
+
+def load_events():
+    try:
+        with open(EVENTS_FILE) as f:
+            EVENTS[:] = json.load(f)[-MAX_EVENTS:]
+    except (FileNotFoundError, ValueError):
+        pass
 
 
 class Refused(Exception):
@@ -59,6 +105,28 @@ def parse_time(s):
 
 def iso(t):
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Matches pinned by hand in the web UI: a title as the media server names it -> a MetaDB id, used before anything else.
+MATCH_ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|tvdb-\d{1,9}|imdb-tt\d{1,10})$")
+
+
+def plain(name):
+    return re.sub(r"[^0-9a-z]+", "", str(name or "").casefold())
+
+
+def load_matches():
+    try:
+        with open(MATCHES_FILE) as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def pinned(play):
+    """The MetaDB id pinned for this play's title, or None."""
+    key = plain(play.get("name"))
+    return next((m["id"] for m in load_matches() if m["media"] == play["media"] and plain(m["name"]) == key), None) if key else None
 
 
 def metadb_ref(ids):
@@ -193,10 +261,11 @@ FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays,
 
 
 def send(watchlink, key, play, dry_run):
-    ref = metadb_ref(play["ids"])
+    """("logged" | "not_counted" | "skipped" | "preview", why, MetaDB id)."""
+    ref = pinned(play) or metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
         log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
-        return
+        return "skipped", "the media server has neither an id nor a title for it", None
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
     if play.get("numbering"):
         body["numbering"] = play["numbering"]
@@ -210,16 +279,20 @@ def send(watchlink, key, play, dry_run):
     if play.get("aired"):  # lets the server find the TMDB episode whatever the numbering (see server.match_aired)
         body.update(aired=play["aired"][:10], episode_title=play.get("episode_title") or "")
     if dry_run:
-        log(f"  [dry run] would log {play['label']} ({play['media']}/{ref if ref != 'search' else 'by title: ' + play['name']}, {body.get('watched_at', 'no date')})")
-        return
+        how = f"by id {ref}" if ref != "search" else f"by title: {play['name']}" + (f" ({body['year']})" if "year" in body else "")
+        log(f"  [dry run] would log {play['label']} ({play['media']} {how}, {body.get('watched_at', 'no date')})")
+        return "preview", f"would be sent, matched {how}", None
     for _ in range(30):
         req = urllib.request.Request(f"{watchlink}/api/watched/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=60) as res:
                 answer = json.load(res)
-                log(f"  logged {play['label']} -> {answer.get('id')}" if answer.get("progress") is not None else f"  {play['label']}: not counted, {answer.get('note')}")
-                return
+                if answer.get("progress") is None:
+                    log(f"  {play['label']}: not counted, {answer.get('note')}")
+                    return "not_counted", answer.get("note") or "", answer.get("id")
+                log(f"  logged {play['label']} -> {answer.get('id')}")
+                return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id")
         except urllib.error.HTTPError as e:
             try:
                 msg = json.load(e).get("error", {}).get("message", "")
@@ -233,7 +306,7 @@ def send(watchlink, key, play, dry_run):
                 raise Refused(msg or f"MetaDB answered {e.code}")
             if e.code in (400, 404, 422):
                 log(f"  skipped {play['label']}: {msg or e.code}")
-                return
+                return "skipped", msg or f"the Watchlink server answered {e.code}", None
             raise Unreachable(f"the Watchlink server answered {e.code} {msg}")
         except OSError as e:
             raise Unreachable(str(e))
@@ -285,6 +358,8 @@ def load_config(path):
                 problems.append(f"{name}/{t}: api_key (Dashboard → API Keys)")
             elif s.get("numbering") is not None and (t == "plex" or s["numbering"] not in NUMBERINGS):
                 problems.append(f"{name}/{t}: numbering is " + ("set in Plex itself (the show's or library's episode order)" if t == "plex" else ", ".join(NUMBERINGS)))
+    if not isinstance(cfg.get("ui_port", 8091), int):
+        problems.append("ui_port: a port number, like 8091")
     if problems:
         raise SystemExit(f"{path} needs fixing:\n  " + "\n  ".join(problems))
     cfg["watchlink_url"] = cfg["watchlink_url"].rstrip("/")
@@ -306,24 +381,31 @@ def save_state(state):
     os.replace(tmp, STATE)  # never a half-written file
 
 
+def source_id(prof, src):
+    return f"{prof['name']}:{src['type']}:{src['url'].rstrip('/')}"
+
+
 def sync_profile(cfg, prof, state, dry_run):
     for src in prof["sources"]:
-        sid = f"{prof['name']}:{src['type']}:{src['url'].rstrip('/')}"
+        sid = source_id(prof, src)
         st = state.get(sid)
         if st is None:  # first time: where the import starts
             imp = str(prof.get("import", "all"))
             start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
             st = {"cursor": iso(start), "undated": imp == "all"}
+        st = dict(st)  # a copy: a dry run must not move where the real sync is up to
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
         except (OSError, ValueError, KeyError) as e:
             log(f"{sid}: can't read the history: {e}")
+            source_status(sid, error=f"can't read the history: {e}", checked=iso(datetime.now(timezone.utc)))
             continue
         if plays:
             log(f"{sid}: {len(plays)} new play(s)")
+        error = None
         try:
             for play in plays:
-                send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run)
+                record(sid, play, *send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run))
                 if play["at"]:
                     st["cursor"] = max(st["cursor"], iso(play["at"]))
                 if not dry_run:
@@ -331,28 +413,58 @@ def sync_profile(cfg, prof, state, dry_run):
                     save_state(state)
         except Refused as e:
             log(f"{prof['name']}: MetaDB refused the API key ({e}). Check metadb_api_key.")
+            for other in prof["sources"]:
+                source_status(source_id(prof, other), error=f"MetaDB refused the API key ({e})", checked=iso(datetime.now(timezone.utc)))
             return
         except Unreachable as e:
             log(f"{sid}: stopped, will retry next time: {e}")
-            continue
-        st["undated"] = False
-        if not dry_run:
-            state[sid] = st
-            save_state(state)
+            error = f"stopped, will retry next time: {e}"
+        if not error:
+            st["undated"] = False
+            if not dry_run:
+                state[sid] = st
+                save_state(state)
+        source_status(sid, error=error, checked=iso(datetime.now(timezone.utc)), cursor=state.get(sid, st)["cursor"])
+
+
+CURRENT = {"cfg": None}  # the config in use; the web UI swaps in a new one when it saves config.toml
+WAKE = threading.Event()  # set by the web UI's Sync now and Preview
+PENDING = {"preview": False}
+
+
+def run_pass(cfg, state, dry_run):
+    with LOCK:
+        STATUS["syncing"] = "preview" if dry_run else "sync"
+    try:
+        for prof in cfg["profiles"]:
+            sync_profile(cfg, prof, state, dry_run)
+    finally:
+        with LOCK:
+            STATUS["syncing"] = None
+        save_events()
 
 
 def main(argv):
-    cfg = load_config(CONFIG)
-    dry_run = "--dry-run" in argv or bool(cfg.get("dry_run"))
-    interval = max(1, int(cfg.get("interval_minutes", 5)))
+    CURRENT["cfg"] = cfg = load_config(CONFIG)
     state = load_state()
-    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if dry_run else ""))
+    load_events()
+    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if cfg.get("dry_run") else ""))
+    if "--once" in argv:
+        return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
+    sys.modules.setdefault("bot", sys.modules[__name__])  # ui.py's `import bot` must be this module, not a second copy
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import ui  # the web UI, on its own thread
+
+    ui.start(cfg)
     while True:
-        for prof in cfg["profiles"]:
-            sync_profile(cfg, prof, state, dry_run)
-        if "--once" in argv:
-            return
-        time.sleep(interval * 60)
+        cfg = CURRENT["cfg"]
+        preview, PENDING["preview"] = PENDING["preview"], False
+        run_pass(cfg, state, preview or "--dry-run" in argv or bool(cfg.get("dry_run")))
+        interval = max(1, int(cfg.get("interval_minutes", 5)))
+        with LOCK:
+            STATUS["next_sync"] = iso(datetime.fromtimestamp(time.time() + interval * 60, timezone.utc))
+        WAKE.wait(interval * 60)
+        WAKE.clear()
 
 
 if __name__ == "__main__":
