@@ -29,8 +29,6 @@ import = "all"
   url = "http://192.168.1.10:8096"
   api_key = "..."            # Dashboard → API Keys
   user = "jake"              # your user name on that server
-  # numbering = "tvdb"       # how the files number episodes, for anime: "anidb", "tvdb" or "tmdb".
-                             # Default: AniDB's if the show has an AniDB id, else TheTVDB's (Sonarr's)
 
 # Another person on the same servers:
 # [[profiles]]

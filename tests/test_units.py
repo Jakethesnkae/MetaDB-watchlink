@@ -1,4 +1,3 @@
-import json
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -52,37 +51,19 @@ class Units(unittest.TestCase):
         self.assertEqual(bot.metadb_ref({"AniDB": "23"}), "anidb-23")
         self.assertIsNone(bot.metadb_ref({"Tmdb": "abc"}))
 
-    def test_target_episode(self):  # the README examples of github.com/anibridge/anibridge-mappings
-        self.assertEqual(server.target_episode("1-12", 4), 5)
-        self.assertEqual(server.target_episode("13-", 0), 13)
-        self.assertEqual(server.target_episode("1-6,8-13", 6), 8, "skips 7")
-        self.assertEqual(server.target_episode("14-|2", 0), 15, "two target episodes each: through the second")
-        self.assertEqual(server.target_episode("1-|-2", 3), 2, "two source episodes make one")
-        self.assertIsNone(server.target_episode("1-3", 5), "past the end")
-
-    def test_mappings(self):
-        server.load_mappings(json.dumps({
-            "$meta": {"version": "3.0.3"},
-            "anidb:5:R": {"tmdb_show:1399:s2": {"1-10": "1-10"}, "mal:9": {"1-10": "1-10"}},
-            "anidb:5:S": {"tmdb_show:1399:s0": {"1": None}},
-            "anidb:7:R": {"tmdb_movie:550": {"1": "1"}},
-            "tvdb_show:81189:s3": {"tmdb_show:1396:s3": {"1-13": "1-13"}},
-            "anilist:20": {"tmdb_show:46260:s1": {"1-52": "1-52"}},
-            "anidb:8:R": {"mal:3": {}},
-        }).encode())
-        self.assertEqual(set(server._mappings), {"anidb:5:R", "anidb:5:S", "anidb:7:R", "tvdb_show:81189:s3"}, "only what's used is kept")
-        self.assertEqual(server._mappings["anidb:5:R"], {"tmdb_show:1399:s2": {"1-10": "1-10"}})
-        self.assertEqual(server.map_numbering("tv", ["tvdb_show:1:s1", "anidb:5:R"], 3), (1399, 2, 3), "the first known numbering wins")
-        self.assertEqual(server.map_numbering("tv", ["anidb:5:S"], 1)[0], "skip")
-        self.assertIsNone(server.map_numbering("tv", ["anidb:5:R"], 11), "outside the mapped range")
-        self.assertEqual(server.map_numbering("movie", ["anidb:7:R"], 0), (550, 0, 0))
-        self.assertIsNone(server.map_numbering("tv", ["anidb:7:R"], 1), "a movie mapping isn't a show's")
-
-    def test_numbering(self):
-        ids = {"tmdb": "1399", "tvdb": "121361", "anidb": "5", "imdb": "tt0944947"}
-        self.assertEqual(bot.numbering(ids, 2), ["anidb:5:R", "tvdb_show:121361:s2", "tmdb_show:1399:s2"])
-        self.assertEqual(bot.numbering(ids, 0, "tmdb"), ["tmdb_show:1399:s0", "anidb:5:S", "tvdb_show:121361:s0"])
-        self.assertEqual(bot.numbering({"tvdb": "x"}, 1), [])
+    def test_match_aired(self):
+        eps = [("2011-04-17", 1, 1, "Winter Is Coming"), ("2011-04-24", 1, 2, "The Kingsroad"),
+               ("2012-04-01", 2, 1, "The North Remembers"), ("2012-04-01", 2, 2, "The Night Lands"),
+               ("2012-04-08", 2, 3, "What Is Dead May Never Die"), ("", 2, 4, "No date yet"), ("2011-04-24", 0, 1, "Inside the Episode")]
+        eps.sort(key=lambda e: (e[1] == 0, e[1], e[2]))  # as server.episodes keeps them
+        m = server.match_aired
+        self.assertEqual(m(eps, "2012-04-08", "", 1, 3), (2, 3), "AniDB-style S01E03 of the second entry")
+        self.assertEqual(m(eps, "2012-04-09", "", 1, 3), (2, 3), "a day off (time zones)")
+        self.assertEqual(m(eps, "2011-04-24", "", 5, 5), (1, 2), "a regular episode beats a special on the same day")
+        self.assertEqual(m(eps, "2012-04-01", "the night lands!", 9, 9), (2, 2), "same day: the title decides")
+        self.assertEqual(m(eps, "2012-04-01", "", 2, 2), (2, 2), "same day, no title: the same numbers")
+        self.assertEqual(m(eps, "2012-04-01", "", 7, 7), (2, 1), "else the first that day")
+        self.assertIsNone(m(eps, "2015-01-01", "", 1, 1))
 
     def test_parse_time(self):
         self.assertEqual(bot.parse_time("2024-05-01T20:11:43.1234567Z"), datetime(2024, 5, 1, 20, 11, 43, 123456, tzinfo=timezone.utc))

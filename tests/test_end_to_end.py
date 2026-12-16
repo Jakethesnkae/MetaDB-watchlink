@@ -3,6 +3,7 @@ tables, with a fake MetaDB API. Needs TEST_DATABASE_URL (an empty database; skip
 
 import json
 import os
+from datetime import date, timedelta
 import sys
 import tempfile
 import threading
@@ -41,11 +42,18 @@ CREATE TABLE IF NOT EXISTS watch_event (id bigserial PRIMARY KEY, user_id text N
 SHOW = {"tmdb_id": 1399, "name": "Game of Thrones", "poster_path": "/got.jpg", "first_air_date": "2011-04-17", "number_of_episodes": 20,
         "episode_run_time": [57], "seasons": [{"season_number": 0, "episode_count": 3}, {"season_number": 1, "episode_count": 10},
                                               {"season_number": 2, "episode_count": 10}]}
+SEASONS = {  # TMDB's air dates: weekly from the premiere
+    0: [{"episode_number": 1, "air_date": "2012-03-30", "name": "Making of"}],
+    1: [{"episode_number": i, "air_date": str(date(2011, 4, 17) + timedelta(weeks=i - 1)), "name": ""} for i in range(1, 11)],
+    2: [{"episode_number": i, "air_date": str(date(2012, 4, 1) + timedelta(weeks=i - 1)), "name": ""} for i in range(1, 11)],
+}
 MOVIE = {"tmdb_id": 550, "title": "Fight Club", "poster_path": "/fc.jpg", "release_date": "1999-10-15", "runtime": 139}
 
 PLEX_HISTORY = [  # newest first, as asked for
-    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 0, "index": 1, "viewedAt": 1735849000},
-    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 1, "index": 3, "viewedAt": 1735848500},
+    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 0, "index": 1,
+     "originallyAvailableAt": "2012-03-30", "viewedAt": 1735849000},
+    {"type": "episode", "grandparentKey": "/library/metadata/20", "grandparentTitle": "GoT 2 (HAMA)", "parentIndex": 1, "index": 3, "ratingKey": "203",
+     "title": "What Is Dead May Never Die", "viewedAt": 1735848500},
     {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 2, "index": 2, "viewedAt": 1735848000},
     {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones", "parentIndex": 0, "index": 1, "viewedAt": 1735840000},
     {"type": "movie", "ratingKey": "99", "title": "Deleted Movie", "viewedAt": 1735800000},
@@ -67,7 +75,8 @@ class Fakes(BaseHTTPRequestHandler):
         if p.startswith("/api/v1/"):  # MetaDB
             if self.headers.get("Authorization") != f"Bearer {KEY}":
                 return self.json(401, {"error": {"code": "invalid_api_key", "message": "nope"}})
-            known = {"/api/v1/tv/1399": {"id": "t87", **SHOW}, "/api/v1/tv/tvdb-121361": {"id": "t87", **SHOW},
+            known = {"/api/v1/tv/1399": {"id": "t87", **SHOW}, "/api/v1/tv/tvdb-121361": {"id": "t87", **SHOW}, "/api/v1/tv/anidb-5": {"id": "t87", **SHOW},
+                     **{f"/api/v1/tv/1399/season/{n}": {"episodes": eps} for n, eps in SEASONS.items()},
                      "/api/v1/movie/imdb-tt0137523": {"id": "m1042", **MOVIE}, "/api/v1/movie/550": {"id": "m1042", **MOVIE}}
             return self.json(200, known[p]) if p in known else self.json(404, {"error": {"code": "not_found", "message": "No title with that id."}})
         if p == "/status/sessions/history/all":
@@ -78,8 +87,8 @@ class Fakes(BaseHTTPRequestHandler):
             return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 1, "Guid": [{"id": "tvdb://121361"}, {"id": "tmdb://1399"}]}]}})
         if p == "/library/metadata/20":  # the legacy HAMA agent: AniDB numbering, one AniDB entry per season
             return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 2, "guid": "com.plexapp.agents.hama://anidb-5?lang=en"}]}})
-        if p.startswith("/library/sections/"):
-            return self.json(200, {"MediaContainer": {"Setting": [{"id": "showOrdering", "value": "tvdbAiring"}]}})
+        if p == "/library/metadata/203":  # an episode: its air date, when the history row doesn't carry it
+            return self.json(200, {"MediaContainer": {"Metadata": [{"originallyAvailableAt": "2012-04-15"}]}})
         if p.startswith("/library/metadata/"):
             return self.json(404, {})
         if p == "/Users":
@@ -127,8 +136,6 @@ class EndToEnd(unittest.TestCase):
         server.DATABASE_URL, server.METADB_API_URL = DB, cls.fakes
         cls.watchlink, cls.watchlink_httpd = serve(server.Handler)
         server.Handler.log_message = lambda *a: None
-        server.load_mappings(json.dumps({"anidb:5:R": {"tmdb_show:1399:s2": {"1-10": "1-10"}},
-                                          "anidb:5:S": {"tmdb_show:1399:s0": {"1": None}}}).encode())
         cls.tmp = tempfile.mkdtemp()
         bot.STATE = os.path.join(cls.tmp, "state.json")
 
@@ -151,7 +158,7 @@ class EndToEnd(unittest.TestCase):
         cfg, state = self.cfg(), {}
         bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
         self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 13), (1042, "completed", 1)], "AniDB entry 5 episode 3 is TMDB S02E03: the 13th")
+                         [(87, "watching", 13), (1042, "completed", 1)], "AniDB entry 5 episode 3 aired with TMDB S02E03: the 13th")
         got = self.rows("SELECT episode, minutes, to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 87 ORDER BY episode")
         self.assertEqual(len(got), 13)
         self.assertEqual(got[0], (1, 57, "2025-01-01"), "S01E01 on the day Plex says")
