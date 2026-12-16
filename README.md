@@ -30,23 +30,27 @@ How a play counts on MetaDB:
 
 ## Matching
 
-Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo have out of the box, so there's no agent, plugin or extra install on your media server (HAMA and similar aren't needed or read).
+Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo have out of the box, so there's no agent, plugin or extra install on your media server. Plex's HAMA agent isn't read. Jellyfin's AniDB plugin is used if you have it, but it's never needed.
 
-**Which title.** It uses the TMDB, TheTVDB or IMDb ID from your server's own metadata. Without one (an unmatched item, a local or third-party agent), it searches MetaDB by title and year. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year. Anything unproven is skipped and named in the log, never guessed.
+**Which title.** It uses the TMDB, TheTVDB, IMDb or AniDB ID from your server's own metadata (AniDB through Jellyfin's AniDB plugin). Without one (an unmatched item, a local or third-party agent), it searches MetaDB by title and year. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year. Anything unproven is skipped and named in the log, never guessed.
 
 **Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, AniDB-style entries per season. Two things find the TMDB episode, both from MetaDB's own data:
 
 - **TheTVDB's numbering**, through MetaDB's episode orders, which match every TheTVDB episode to its TMDB one. Plex says which order each show or library uses (TheTVDB aired, DVD or absolute, or TheMovieDB). For Emby, Jellyfin and Silo, set `numbering` in the config (`tvdb` if Sonarr names your files). MetaDB has these orders when TheTVDB is switched on for it.
 - **The air date**, which doesn't change between databases: the TMDB episode that aired the same day, in MetaDB's season lists.
 
-Numbered by a TheTVDB order, the order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless the server numbers by TMDB), and last the numbers as they are.
+Numbered by a TheTVDB order, the order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless the server numbers by TMDB).
+
+**Anime fallback.** For anime only, and only when the above can't place an episode, the server tries [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (MIT; hand-checked links between AniDB, TheTVDB and TMDB episodes, updated daily). It downloads them when it starts and once a day (`MAPPINGS_URL`; set it empty to turn the fallback off). If nothing places an episode, it keeps the numbers your server sent, except AniDB-numbered ones (every season from 1), which aren't counted rather than guessed. A show Jellyfin knows only by its AniDB ID is taken as AniDB-numbered; `numbering = "anidb"` says so for a whole library.
 
 | Case | What happens |
 | --- | --- |
 | TheTVDB splits a season TMDB keeps whole (TheTVDB S03E01 is TMDB S02E06) | MetaDB's TheTVDB order translates it, with or without an air date |
 | Absolute numbering (Plex set to TheTVDB absolute, or `numbering = "tvdb-absolute"`) | MetaDB's absolute order translates it |
 | An episode TheTVDB has but TMDB doesn't | The air date, else not counted |
-| Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03 |
+| Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03; without one, AniBridge's mappings |
+| Anime TMDB and TheTVDB split differently, with MetaDB's TheTVDB orders off | AniBridge's mappings, if no air date matched |
+| An anime episode AniBridge says has no TMDB counterpart | Not counted |
 | Aired past midnight in Japan (dates a day apart) | A day either side counts, if nothing aired that exact day |
 | Double premiere, or a whole season released at once | The same title wins, then the same numbers, then the first that day |
 | One file with two episodes (S01E05-E06) | Both count (Emby, Jellyfin, Silo) |
@@ -140,7 +144,7 @@ import = "all"            # "all", "none", or a date like "2025-01-01"
 | Server | What it needs |
 | --- | --- |
 | Plex | `token`: your [X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/). `account_id`: whose plays to send. It defaults to `1`, the server's owner; the others are listed at `http://<server>:32400/accounts?X-Plex-Token=<token>`. |
-| Emby, Jellyfin | `api_key`: an admin API key (Dashboard → API Keys). `user`: your user name on that server. `numbering` (optional): how your files number episodes, `tvdb` (Sonarr), `tvdb-dvd`, `tvdb-absolute` or `tmdb` (see "Matching"). |
+| Emby, Jellyfin | `api_key`: an admin API key (Dashboard → API Keys). `user`: your user name on that server. `numbering` (optional): how your files number episodes, `tvdb` (Sonarr), `tvdb-dvd`, `tvdb-absolute`, `tmdb` or `anidb` (see "Matching"). |
 | Silo | Same as Jellyfin: Silo speaks Jellyfin's API. `api_key` comes from Silo's admin settings. |
 
 ## Set up the server (MetaDB's host)
@@ -166,10 +170,10 @@ The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `l
 POST /api/watched/{movie|tv}/{id}
 Authorization: Bearer <MetaDB API key>
 {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "aired": "2012-04-29", "episode_title": "Garden of Bones",
- "span": 0, "name": "Game of Thrones", "year": 2011, "numbering": "tvdb-default"}
+ "span": 0, "name": "Game of Thrones", "year": 2011, "numbering": "tvdb-default", "ids": {"tmdb": "1399", "tvdb": "121361"}}
 ```
 
-`numbering` (optional) says how `season` and `episode` are numbered: `tvdb-default` (TheTVDB's aired order), `tvdb-dvd`, `tvdb-absolute` or `tmdb`. `aired` and `episode_title` (optional) find the TMDB episode that aired that day; `span` counts more episodes in the same file (see "Matching"). `{id}` can be `search`: the title is then found by `name` and `year` and proven by `aired`. Otherwise `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
+`numbering` (optional) says how `season` and `episode` are numbered: `tvdb-default` (TheTVDB's aired order), `tvdb-dvd`, `tvdb-absolute`, `tmdb` or `anidb`. `ids` (optional: `tmdb`, `tvdb`, `anidb`) are the show's, for the anime fallback. `aired` and `episode_title` (optional) find the TMDB episode that aired that day; `span` counts more episodes in the same file (see "Matching"). `{id}` can be `search`: the title is then found by `name` and `year` and proven by `aired`. Otherwise `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
 
 ## Tests
 

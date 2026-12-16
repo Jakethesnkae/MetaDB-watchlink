@@ -34,7 +34,7 @@ SOURCES = ("plex", "emby", "jellyfin", "silo")
 PLEX_ORDERS = {"aired": "tvdb-default", "tvdbAiring": "tvdb-default", "dvd": "tvdb-dvd", "tvdbDvd": "tvdb-dvd",
                "absolute": "tvdb-absolute", "tvdbAbsolute": "tvdb-absolute", "tmdbAiring": "tmdb"}
 # The config's `numbering` for Emby, Jellyfin and Silo, which number by file name:
-NUMBERINGS = {"tvdb": "tvdb-default", "tvdb-dvd": "tvdb-dvd", "tvdb-absolute": "tvdb-absolute", "tmdb": "tmdb"}
+NUMBERINGS = {"tvdb": "tvdb-default", "tvdb-dvd": "tvdb-dvd", "tvdb-absolute": "tvdb-absolute", "tmdb": "tmdb", "anidb": "anidb"}
 
 
 LOG_LINES = []  # the newest 1000, for the web UI's Logs page
@@ -141,7 +141,7 @@ def iso(t):
 
 
 # Matches pinned by hand in the web UI: a title as the media server names it -> a MetaDB id, used before anything else.
-MATCH_ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|tvdb-\d{1,9}|imdb-tt\d{1,10})$")
+MATCH_ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10})$")
 
 
 def plain(name):
@@ -163,9 +163,10 @@ def pinned(play):
 
 
 def metadb_ref(ids):
-    """The id to look a title up by on MetaDB: TMDB's first, then IMDb, TheTVDB. "search" (by name and year) if none."""
+    """The id to look a title up by on MetaDB: TMDB's first, then IMDb, TheTVDB, AniDB (Jellyfin's AniDB plugin).
+    "search" (by name and year) if none."""
     i = {k.lower(): str(v).strip() for k, v in ids.items() if v}
-    for key, pattern, prefix in (("tmdb", r"\d{1,9}", ""), ("imdb", r"tt\d{1,10}", "imdb-"), ("tvdb", r"\d{1,9}", "tvdb-")):
+    for key, pattern, prefix in (("tmdb", r"\d{1,9}", ""), ("imdb", r"tt\d{1,10}", "imdb-"), ("tvdb", r"\d{1,9}", "tvdb-"), ("anidb", r"\d{1,9}", "anidb-")):
         if re.fullmatch(pattern, i.get(key, "")):
             return prefix + i[key]
     return "search"
@@ -278,8 +279,11 @@ def jellyfin_plays(src, since, undated):
                 s, e = it["ParentIndexNumber"], it["IndexNumber"]
                 span = max(0, (it.get("IndexNumberEnd") or e) - e)  # one file with several episodes (S01E01-E02): all of them count
                 show = series_ids(it["SeriesId"])
+                show_ids = {k.lower() for k in (show.get("ProviderIds") or {})}
+                only_anidb = "anidb" in show_ids and not show_ids & {"tvdb", "tmdb"}  # AniDB plugin as the only source: its numbering
+                numbering = "anidb" if only_anidb else NUMBERINGS.get(src.get("numbering"))
                 to.append({"media": "tv", "ids": show.get("ProviderIds") or {}, "name": show.get("Name") or it.get("SeriesName"),
-                           "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span, "numbering": NUMBERINGS.get(src.get("numbering")),
+                           "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span, "numbering": numbering,
                            "aired": (it.get("PremiereDate") or "")[:10] or None, "episode_title": it.get("Name"), "at": at,
                            "label": f"{it.get('SeriesName')} S{s:02}E{e:02}" + (f"-E{e + span:02}" if span else "")})
         if len(items) < PAGE:
@@ -302,6 +306,8 @@ def send(watchlink, key, play, dry_run):
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
     if play.get("numbering"):
         body["numbering"] = play["numbering"]
+    ids = {k.lower(): str(v).strip() for k, v in play["ids"].items() if v}
+    body["ids"] = {k: ids[k] for k in ("tmdb", "tvdb", "anidb") if ids.get(k, "").isdigit() and len(ids[k]) <= 9}  # for the anime fallback
     if play.get("name"):
         body["name"] = play["name"]
     year = str(play.get("year") or "")

@@ -56,7 +56,7 @@ def save_matches(matches):
             return "Each match needs a title and whether it's a show or a movie."
         mid = str(m.get("id") or "").strip()
         if not bot.MATCH_ID_RE.match(mid):
-            return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189 or imdb-tt0944947."
+            return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189, anidb-9541 or imdb-tt0944947."
         clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid})
     tmp = bot.MATCHES_FILE + ".tmp"
     with open(tmp, "w") as f:

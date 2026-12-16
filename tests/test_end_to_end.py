@@ -50,6 +50,14 @@ SEASONS = {  # TMDB's air dates: weekly from the premiere
 }
 MOVIE = {"tmdb_id": 550, "title": "Fight Club", "poster_path": "/fc.jpg", "release_date": "1999-10-15", "runtime": 139}
 
+AOT = {"tmdb_id": 1429, "name": "Attack on Titan", "first_air_date": "2013-04-07", "number_of_episodes": 37, "episode_run_time": [24],
+       "genres": [{"id": 16, "name": "Animation"}], "original_language": "ja", "seasons": [{"season_number": 1, "episode_count": 25},
+                                                                                       {"season_number": 2, "episode_count": 12}]}
+MAPPINGS = {  # AniBridge's, for the anime fallback
+    "anidb:9541:R": {"tmdb_show:1429:s2": {"1-12": "1-12"}},  # AniDB lists season 2 as its own entry
+    "anidb:9541:S": {"tmdb_show:1429:s0": {"1": None}},
+    "tvdb_show:121361:s4": {"tmdb_show:1399:s1": {"1": "1"}},  # Game of Thrones isn't anime: never used
+}
 REMAKE = {"tmdb_id": 999, "name": "Game of Thrones", "first_air_date": "2026-03-01", "number_of_episodes": 8, "episode_run_time": [60],
           "seasons": [{"season_number": 1, "episode_count": 8}]}
 
@@ -69,7 +77,15 @@ PLEX_HISTORY = [  # newest first, as asked for. Show 10 has ids; 20, 30 and 40 h
     {"type": "movie", "ratingKey": "99", "title": "Deleted Movie", "viewedAt": 1735800000},  # gone from Plex, no match on MetaDB -> skipped
     ep(10, "Game of Thrones", 1, 1, 1735700000),
 ]
+def aot(e, played, s=1):  # Jellyfin's AniDB plugin: the series has an AniDB id only, and no air dates here
+    return {"Type": "Episode", "Name": f"AoT {s}x{e}", "SeriesId": "s2", "SeriesName": "Attack on Titan", "ParentIndexNumber": s, "IndexNumber": e,
+            "UserData": {"LastPlayedDate": f"2025-01-03T{played}:00.0000000Z"}}
+
+
 JELLYFIN_ITEMS = [  # newest played first
+    aot(20, "11:47"),        # outside AniBridge's mapping, no air date -> not counted
+    aot(1, "11:46", s=0),    # AniBridge: no TMDB counterpart -> not counted
+    aot(3, "11:45"),         # AniDB's entry 9541 episode 3 -> TMDB S02E03 (AniBridge)
     {"Type": "Movie", "Name": "Fight Club", "ProviderIds": {}, "UserData": {"LastPlayedDate": "2025-01-03T12:30:00.0000000Z"}},  # two Fight Clubs, no year -> skipped
     {"Type": "Movie", "Name": "Fight Club", "ProductionYear": 1999, "ProviderIds": {"AniDB": "1"}, "UserData": {"LastPlayedDate": "2025-01-03T12:00:00.0000000Z"}},
     {"Type": "Episode", "Name": "TheTVDB S03E04, no date", "SeriesId": "s1", "SeriesName": "Game of Thrones", "ParentIndexNumber": 3, "IndexNumber": 4,
@@ -93,7 +109,8 @@ class Fakes(BaseHTTPRequestHandler):
             if self.headers.get("Authorization") != f"Bearer {KEY}":
                 return self.json(401, {"error": {"code": "invalid_api_key", "message": "nope"}})
             got, remake, fc = {"id": "t87", **SHOW}, {"id": "t999", **REMAKE}, {"id": "m1042", **MOVIE}
-            known = {"/api/v1/tv/1399": got, "/api/v1/tv/t87": got, "/api/v1/tv/tvdb-121361": got, "/api/v1/tv/t999": remake,
+            aot = {"id": "t300", **AOT}
+            known = {"/api/v1/tv/1399": got, "/api/v1/tv/t87": got, "/api/v1/tv/tvdb-121361": got, "/api/v1/tv/t999": remake, "/api/v1/tv/anidb-9541": aot, "/api/v1/tv/1429": aot,
                      "/api/v1/movie/imdb-tt0137523": fc, "/api/v1/movie/550": fc, "/api/v1/movie/m1042": fc,
                      **{f"/api/v1/tv/1399/season/{n}": {"episodes": eps} for n, eps in SEASONS.items()},
                      "/api/v1/tv/999/season/1": {"episodes": [{"episode_number": i, "air_date": str(date(2026, 3, 1) + timedelta(weeks=i - 1))} for i in range(1, 9)]}}
@@ -128,6 +145,8 @@ class Fakes(BaseHTTPRequestHandler):
             return self.json(200, [{"Name": "Someone", "Id": "u0"}, {"Name": "Jake", "Id": "u1"}])
         if p == "/Users/u1/Items/s1":  # a series Jellyfin couldn't match: a name and a year only
             return self.json(200, {"Name": "Game of Thrones", "ProductionYear": 2011, "ProviderIds": {}})
+        if p == "/Users/u1/Items/s2":
+            return self.json(200, {"Name": "Attack on Titan Season 2", "ProviderIds": {"AniDB": "9541"}})
         if p == "/Users/u1/Items":
             start, size = int(q["StartIndex"]), int(q["Limit"])
             return self.json(200, {"Items": JELLYFIN_ITEMS[start:start + size]})
@@ -164,12 +183,13 @@ class EndToEnd(unittest.TestCase):
                          ON CONFLICT DO NOTHING""")
             c.execute("""INSERT INTO apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt")
                          VALUES ('k1', 'default', 'u-jake', %s, true, now(), now()) ON CONFLICT DO NOTHING""", (server.key_hash(KEY),))
-            c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (1042, 'movie', 550) ON CONFLICT DO NOTHING")
+            c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (300, 'tv', 1429), (1042, 'movie', 550) ON CONFLICT DO NOTHING")
             c.execute("INSERT INTO watchlist (user_id, entity_id) VALUES ('u-jake', 87) ON CONFLICT DO NOTHING")
         cls.fakes, cls.fakes_httpd = serve(Fakes)
         server.DATABASE_URL, server.METADB_API_URL = DB, cls.fakes
         cls.watchlink, cls.watchlink_httpd = serve(server.Handler)
         server.Handler.log_message = lambda *a: None
+        server.load_mappings(json.dumps(MAPPINGS).encode())
         cls.tmp = tempfile.mkdtemp()
         bot.STATE = os.path.join(cls.tmp, "state.json")
 
@@ -194,7 +214,7 @@ class EndToEnd(unittest.TestCase):
             bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
         said = "\n".join(said)
         self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 19), (1042, "completed", 1)], "never the 2026 remake")
+                         [(87, "watching", 19), (300, "watching", 28), (1042, "completed", 1)], "never the 2026 remake")
         for line in ("logged Game of Thrones S01E01 -> t87",
                      "skipped Deleted Movie: No movie on MetaDB matches 'Deleted Movie'",
                      "Game of Thrones S00E01: not counted, specials aren't counted",
@@ -203,7 +223,10 @@ class EndToEnd(unittest.TestCase):
                      "logged Game of Thrones S01E04 -> t87",                   # no year: the air date ruled the remake out -> S02E04
                      "skipped Game of Thrones S01E01: No show on MetaDB matches 'Game of Thrones' with an episode that aired then",
                      "logged Game of Thrones S03E01 -> t87",                   # TheTVDB's numbering -> TMDB S02E06
-                     "Game of Thrones S04E01: not counted, TMDB doesn't list that episode",
+                     "Game of Thrones S04E01: not counted, TMDB doesn't list that episode",  # AniBridge has a mapping, but it isn't anime
+                     "logged Attack on Titan S01E03 -> t300",                  # AniDB numbering, no date: AniBridge -> TMDB S02E03, the 28th
+                     "Attack on Titan S00E01: not counted, AniBridge's mappings say it has no TMDB counterpart",
+                     "Attack on Titan S01E20: not counted, it's numbered by AniDB",
                      "logged Game of Thrones S02E07-E08 -> t87",               # one file, two episodes, found by title: 17 and 18
                      "logged Game of Thrones S03E04 -> t87",                   # Jellyfin numbering = "tvdb" -> TMDB S02E09
                      "logged Fight Club -> m1042",

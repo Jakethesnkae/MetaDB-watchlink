@@ -36,7 +36,7 @@ import = "all"
 #  url = "http://192.168.1.10:8096"
 #  api_key = ""               # Dashboard → API Keys
 #  user = "jake"              # your user name on that server
-#  numbering = "tvdb"        # how your files number episodes: "tvdb" (Sonarr), "tvdb-dvd", "tvdb-absolute" or "tmdb".
+#  numbering = "tvdb"        # how your files number episodes: "tvdb" (Sonarr), "tvdb-dvd", "tvdb-absolute", "tmdb" or "anidb".
 #                             # Leave it out if unsure: air dates still match. (Plex says this itself.)
 
 # Another person on the same servers:

@@ -9,7 +9,8 @@ and logs the play in MetaDB's watch tracking tables (`library_entry`, `watch_eve
          {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z",   (all optional for a movie)
           "aired": "2012-04-15", "episode_title": "The Night Lands",          (to find the TMDB episode)
           "span": 0, "name": "Game of Thrones", "year": 2011,                 (more episodes in the file; to find the title)
-          "numbering": "tvdb-default"}                                         (how the server numbers: see tmdb_episode)
+          "numbering": "tvdb-default",                                         (how the server numbers: see tmdb_episode)
+          "ids": {"tmdb": 1399, "tvdb": 121361}}                               (the show's ids, for the anime fallback)
     {id} can be "search": the title is then found by name and year (see identify).
     GET  /health
 """
@@ -190,7 +191,7 @@ def episodes(d, key):
 # TheTVDB's numbering (Sonarr's file names, Plex set to a TheTVDB order) through MetaDB's own episode orders, which
 # match every TheTVDB episode to its TMDB season and episode. They exist when MetaDB has TheTVDB switched on.
 
-NUMBERINGS = ("tmdb", "tvdb-default", "tvdb-dvd", "tvdb-absolute")  # tvdb-default: TheTVDB's aired order
+NUMBERINGS = ("tmdb", "tvdb-default", "tvdb-dvd", "tvdb-absolute", "anidb")  # tvdb-default: TheTVDB's aired order
 _orders, _orders_lock = {}, threading.Lock()
 
 
@@ -236,9 +237,11 @@ def tvdb_order(d, order, key):
 def tmdb_episode(d, key, season, episode, aired, ep_title, numbering):
     """TMDB's (season, episode) for a play. Numbered by a TheTVDB order: that order first, then the air date. Otherwise
     the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless the server
-    said it numbers by TMDB. None: keep the numbers as sent."""
+    said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date only. None: not placed."""
     by_date = lambda: match_aired(episodes(d, key), aired, ep_title, season, episode) if aired else None  # noqa: E731
     by_order = lambda order: tvdb_order(d, order, key).get((season, episode))  # noqa: E731
+    if numbering == "anidb":
+        return by_date()
     if numbering and numbering.startswith("tvdb"):
         return by_order(numbering) or by_date()
     return by_date() or (None if numbering == "tmdb" else by_order("tvdb-default"))
@@ -314,6 +317,99 @@ def identify(media, name, year, aired, key):
             _found.clear()
         _found[cached] = (time.time() + TITLE_TTL, found)
     return found
+
+
+# ---------- Anime fallback: AniBridge's mappings ----------
+# Only for anime, and only when MetaDB's own matching (TheTVDB orders, air dates) can't place an episode. AniBridge's
+# open mappings (MIT, github.com/anibridge/anibridge-mappings) say which TMDB season and episode an AniDB, TheTVDB or
+# TMDB episode of an anime is: "anidb:123:R" {"tmdb_show:1399:s2": {"1-12": "1-12"}}.
+
+MAPPINGS_URL = os.environ.get("MAPPINGS_URL", "https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json")
+_mappings = {}
+
+
+class _Targets(dict):
+    pass
+
+
+def _keep(pairs):
+    """json.load hook that keeps only what's needed while parsing (the whole file is hundreds of MB as objects):
+    sources numbered by AniDB, TheTVDB or TMDB, and their TMDB targets."""
+    if any(isinstance(v, _Targets) for _, v in pairs):  # the top level: {source: targets}
+        return {k: v for k, v in pairs if isinstance(v, _Targets) and v and k.split(":")[0] in ("anidb", "tvdb_show", "tmdb_show")}
+    if pairs and all(isinstance(v, dict) and ":" in k for k, v in pairs):  # targets: {target: {range: range}}
+        return _Targets((k, v) for k, v in pairs if k.startswith(("tmdb_show:", "tmdb_movie:")))
+    return dict(pairs)
+
+
+def load_mappings(data):  # shortcut: a pure-Python parse holds up requests for a while once a day; parse in a subprocess if that shows
+    global _mappings
+    _mappings = json.loads(data, object_pairs_hook=_keep)
+
+
+def refresh_mappings():
+    """Fetches the mappings now and once a day (AniBridge updates them daily). Until the first fetch, and if one
+    fails, there's no anime fallback."""
+    while MAPPINGS_URL:
+        try:
+            with urllib.request.urlopen(MAPPINGS_URL, timeout=300) as res:
+                load_mappings(res.read())
+            print(f"anime mappings: {len(_mappings)} entries", flush=True)
+        except (OSError, ValueError) as e:
+            print(f"anime mappings: can't fetch them ({e}); trying again in a day", flush=True)
+        time.sleep(24 * 3600)
+
+
+def _span(r):
+    """'5' -> (5, 5), '1-12' -> (1, 12), '13-' -> (13, None)."""
+    lo, dash, hi = r.partition("-")
+    return int(lo), int(hi) if hi else (None if dash else int(lo))
+
+
+def target_episode(target, offset):
+    """The target episode for the source episode `offset` places into its range. Targets can skip ('1-6,8-13') and
+    weigh ('|2': each source episode is two target episodes, so the second counts as watched; '|-2': two source
+    episodes make one)."""
+    spec, _, ratio = target.partition("|")
+    n = int(ratio or 1)
+    i = offset * n + n - 1 if n > 0 else offset // -n
+    for lo, hi in map(_span, spec.split(",")):
+        size = hi - lo + 1 if hi else i + 1
+        if i < size:
+            return lo + i
+        i -= size
+    return None
+
+
+def map_numbering(media, numbering, episode):
+    """(tmdb id, season, episode) for a play numbered by the first descriptor in `numbering` the mappings know.
+    ("skip", ...) if they say the episode has no TMDB counterpart; None if they don't know any."""
+    for desc in numbering:
+        for target, ranges in _mappings.get(desc, {}).items():
+            kind, tmdb_id, *scope = target.split(":")
+            if kind != ("tmdb_movie" if media == "movie" else "tmdb_show"):
+                continue
+            for src, tgt in ranges.items():
+                lo, hi = _span(src)
+                if media == "movie" or lo <= episode and (hi is None or episode <= hi):
+                    if tgt is None:
+                        return ("skip", 0, 0)
+                    e = target_episode(tgt, episode - lo) if media == "tv" else 0
+                    if media == "movie" or e:
+                        return (int(tmdb_id), int(scope[0][1:]) if scope else 0, e)
+    return None
+
+
+def descriptors(media, ids, season, numbering):
+    """The show's numbering as AniBridge describes it, from the ids the media server has and how it numbers."""
+    i = {k: str(v) for k, v in (ids or {}).items() if str(v).isdigit()}
+    if media == "movie":
+        return [f"anidb:{i['anidb']}:R"] if "anidb" in i else []
+    if numbering == "anidb":
+        return [f"anidb:{i['anidb']}:{'S' if season == 0 else 'R'}"] if "anidb" in i else []
+    by = {"tvdb": f"tvdb_show:{i.get('tvdb')}:s{season}", "tmdb": f"tmdb_show:{i.get('tmdb')}:s{season}"}
+    order = {"tmdb": ["tmdb"], "tvdb-default": ["tvdb"], None: ["tvdb", "tmdb"]}.get(numbering, [])
+    return [by[p] for p in order if p in i]
 
 
 # ---------- Saving ----------
@@ -437,24 +533,46 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise Fail(400, "invalid_request", "Expected a JSON object.")
             season, episode, at = read_play(media, body)
-            aired, ep_title, name, year, span, numbering = (body.get(k) for k in ("aired", "episode_title", "name", "year", "span", "numbering"))
+            aired, ep_title, name, year, span, numbering, ids = (body.get(k) for k in ("aired", "episode_title", "name", "year", "span", "numbering", "ids"))
             try:
                 assert aired is None or re.fullmatch(r"\d{4}-\d{2}-\d{2}", aired) and date.fromisoformat(aired)
                 assert all(v is None or isinstance(v, str) and len(v) <= 500 for v in (ep_title, name))
                 assert year is None or type(year) is int and 1870 <= year <= 2100
                 assert span is None or type(span) is int and 0 <= span <= 50
                 assert numbering is None or numbering in NUMBERINGS
+                assert ids is None or isinstance(ids, dict) and all(k in ("tmdb", "tvdb", "anidb") and re.fullmatch(r"\d{1,9}", str(v)) for k, v in ids.items())
             except (AssertionError, TypeError, ValueError):
                 raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; episode_title, name: text; year: like 2011; span: 0 to 50; "
-                           "numbering: " + ", ".join(NUMBERINGS))
+                           "numbering: " + ", ".join(NUMBERINGS) + "; ids: {tmdb, tvdb, anidb: digits}")
             with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:  # shortcut: a connection per play; add a pool if one server takes many bots
                 user_id = user_for(conn, auth[1])
                 conn.commit()
                 if ref == "search":
                     ref = identify(media, name or "", year, aired, auth[1])
-                d = title(media, ref, auth[1])
+                try:
+                    d = title(media, ref, auth[1])
+                except Fail as f:  # an anime MetaDB doesn't link to that AniDB id: AniBridge may know its TMDB id
+                    hit = map_numbering(media, descriptors(media, ids, 1, "anidb"), 1) if f.status == 404 else None
+                    if not hit or hit[0] == "skip":
+                        raise
+                    d = title(media, str(hit[0]), auth[1])
+                unplaced = None
                 if media == "tv" and d.get("tmdb_id"):
-                    season, episode = tmdb_episode(d, auth[1], season, episode, aired, ep_title or "", numbering) or (season, episode)
+                    placed = tmdb_episode(d, auth[1], season, episode, aired, ep_title or "", numbering)
+                    if not placed and is_anime(d):  # MetaDB's own matching couldn't: AniBridge, for anime only
+                        hit = map_numbering("tv", descriptors("tv", ids, season, numbering), episode)
+                        if hit and hit[0] == "skip":
+                            unplaced = "AniBridge's mappings say it has no TMDB counterpart"
+                        elif hit:
+                            if hit[0] != d["tmdb_id"]:
+                                d = title("tv", str(hit[0]), auth[1])
+                            placed = hit[1:]
+                    if placed:
+                        season, episode = placed
+                    elif numbering == "anidb" and not unplaced:
+                        unplaced = "it's numbered by AniDB (every season from 1) and nothing placed it on TMDB: no air date, no mapping"
+                if unplaced:
+                    return self.answer(200, {"id": d["id"], "progress": None, **about(d), "note": unplaced})
                 progress = mark_watched(conn, user_id, media, d, season, episode, at, span or 0)
             note = "specials aren't counted on MetaDB" if season == 0 else "TMDB doesn't list that episode (yet), so it isn't counted"
             self.answer(200, {"id": d["id"], "progress": progress, **about(d), **({"note": note} if progress is None else {})})
@@ -473,6 +591,7 @@ def main():
     if not DATABASE_URL:
         raise SystemExit("Set DATABASE_URL to MetaDB's database (the same one MetaDB's api container uses).")
     print(f"MetaDB Watchlink server on port {PORT}, MetaDB API at {METADB_API_URL}", flush=True)
+    threading.Thread(target=refresh_mappings, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

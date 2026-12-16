@@ -193,7 +193,7 @@
     <section data-page="matches" hidden>
       <div class="panel">
         <h2>Pinned matches <small>used before anything else</small></h2>
-        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span> or <span class="mono">imdb-tt…</span>. A pin applies to plays from then on; to redo past ones, delete the bot's <span class="mono">state.json</span> and it imports again (plays already logged don't change).</p>
+        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span>, <span class="mono">anidb-…</span> or <span class="mono">imdb-tt…</span>. A pin applies to plays from then on; to redo past ones, delete the bot's <span class="mono">state.json</span> and it imports again (plays already logged don't change).</p>
         <div class="form" id="matchform">
           <label>Title on your server<input id="m-name" type="text" required size="28"></label>
           <label>Kind<select id="m-media"><option value="tv">Show</option><option value="movie">Movie</option></select></label>
@@ -224,7 +224,7 @@
         <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers.</p>
         <ul>
           <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match pinned under Matches, or else the title and year, proven by an episode's air date.</li>
-          <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode.</li>
+          <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode. For anime, AniBridge's mappings are the fallback.</li>
           <li><b>Safe:</b> progress only moves forward, and nothing on MetaDB is ever removed. Anything that can't be proven is skipped and listed under History.</li>
         </ul>
         <p>Sending to <span class="mono" id="about-url"></span>. <a href="https://github.com/Jakethesnkae/MetaDB-watchlink" target="_blank" rel="noopener">Source and help on GitHub</a>.</p>
