@@ -17,7 +17,7 @@ Plex / Emby / Jellyfin / Silo  ──>  Watchlink bot  ──>  Watchlink server
         (your homelab)              (your homelab)       (MetaDB's server)
 ```
 
-- **The bot** runs next to your media servers. It reads their watch history, matches each title by the TMDB, IMDb, TheTVDB or AniDB id the server already has, and sends each play with your MetaDB API key.
+- **The bot** runs next to your media servers. It reads their watch history, matches each title by the TMDB, IMDb or TheTVDB ID from the server's own metadata, or else by title and year, and sends each play with your MetaDB API key.
 - **The server** runs on the MetaDB server. MetaDB's public API can't log plays yet, so the server does it: it checks the API key against MetaDB's own key table, looks the title up through MetaDB's API, and logs the play in MetaDB's watch tracking tables, the same way the site's "episodes watched" does. It changes nothing in MetaDB's code.
 
 How a play counts on MetaDB:
