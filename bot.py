@@ -434,6 +434,8 @@ def load_config(path):
     if problems:
         raise SystemExit(f"{path} needs fixing:\n  " + "\n  ".join(problems))
     cfg["watchlink_url"] = str(cfg.get("watchlink_url") or "").rstrip("/")
+    if cfg["watchlink_url"] == "https://watchlink.metadb.net":  # the old starter config's: never set up, the matcher runs here now
+        cfg["watchlink_url"] = ""
     return cfg
 
 
