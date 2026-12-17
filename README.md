@@ -174,7 +174,7 @@ Everything comes into MetaDB; nothing is written back to these services. `config
 - **Ratings:** the newer one wins. A rating you make on MetaDB after the tracker's is kept. A score a service doesn't date (Kodi, anime trackers) is sent once, and again when you change it.
 - **Watchlist:** added as on MetaDB's own Trakt import, never for a title you're already watching or have watched. Removing it on the service doesn't remove it on MetaDB.
 - **Trakt** isn't a Watchlink source: MetaDB connects to Trakt itself (Settings → Trakt) and brings in history, ratings and watchlist every hour.
-- **Not supported:** Sofa Time, Movie Paradise and Bingebase have no public API. PunchPlay has no personal API key (its API is for apps that sign in with OAuth). Nuvio, Floppy and Scrob don't document how to read your history. Tofa and WeTrakr weren't found; they're left out until there's a link to them.
+- **Not supported:** Sofa Time, Movie Paradise and Bingebase have no public API. PunchPlay has no personal API key (its API is for apps that sign in with OAuth). Nuvio, Floppy and Scrob don't document how to read your history. WeTrakr's public API isn't out yet. Tofa wasn't found; it's left out until there's a link to it.
 
 ## Set up the server (MetaDB's host)
 
