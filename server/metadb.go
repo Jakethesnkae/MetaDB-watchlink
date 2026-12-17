@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,13 +25,27 @@ func (f *Fail) Error() string { return f.Message }
 
 var client = &http.Client{Timeout: 30 * time.Second}
 
-// apiGet decodes a GET from MetaDB's API into out. MetaDB's refusals (401, 403, 404, 429) are passed on.
-func apiGet(path, key string, out any) error {
-	req, err := http.NewRequest("GET", metadbAPI+path, nil)
+// apiGet decodes a GET from MetaDB's API into out. MetaDB's refusals (400, 401, 403, 404, 429) are passed on.
+func apiGet(path, key string, out any) error { return apiCall("GET", path, key, nil, out) }
+
+// apiCall sends in (if not nil) as JSON and decodes the answer into out (if not nil).
+func apiCall(method, path, key string, in, out any) error {
+	var send io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		send = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, metadbAPI+path, send)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return &Fail{502, "metadb_unavailable", "MetaDB's API can't be reached: " + err.Error(), ""}
@@ -41,8 +56,8 @@ func apiGet(path, key string, out any) error {
 		return &Fail{502, "metadb_unavailable", "MetaDB's API can't be reached: " + err.Error(), ""}
 	}
 	switch res.StatusCode {
-	case 200:
-	case 401, 403, 404, 429:
+	case 200, 204:
+	case 400, 401, 403, 404, 429:
 		var e struct {
 			Error struct{ Code, Message string } `json:"error"`
 		}
@@ -57,6 +72,9 @@ func apiGet(path, key string, out any) error {
 		return f
 	default:
 		return &Fail{502, "metadb_unavailable", fmt.Sprintf("MetaDB's API answered %d.", res.StatusCode), ""}
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return &Fail{502, "metadb_unavailable", "MetaDB's API can't be reached: " + err.Error(), ""}

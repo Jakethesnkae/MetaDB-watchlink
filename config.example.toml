@@ -1,8 +1,6 @@
 # MetaDB Watchlink settings. Fill in the blanks; the bot starts syncing as soon as they're valid.
 # Any value can come from the environment instead: metadb_api_key = "${JAKE_METADB_KEY}"
 
-# The Watchlink server that logs plays on MetaDB.
-watchlink_url = "https://watchlink.metadb.net"
 
 # How often to check for new plays after the first import.
 interval_minutes = 5
@@ -14,7 +12,7 @@ dry_run = false
 # and Sync now, Preview, Matches and Settings work. It's plain HTTP: keep it on your home network.
 ui_password = ""
 # ui_port = 8091
-# metadb_url = "https://metadb.net"   # for the "on MetaDB" links
+# metadb_url = "https://metadb.net"   # where MetaDB is: plays are saved through its API there
 
 # One profile per person. Each sends to that person's MetaDB account.
 [[profiles]]

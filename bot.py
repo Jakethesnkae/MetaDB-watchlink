@@ -1,7 +1,8 @@
 """MetaDB Watchlink: copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, and your history,
 ratings and watchlist from players and trackers (sources.py).
 
-Reads each media server's watch history and sends each play to a Watchlink server, which logs it on MetaDB. Only
+Reads each media server's watch history and sends each play to the matcher (server/, a Go program this starts in the
+same container), which finds the MetaDB title and TMDB episode and logs it through MetaDB's public API. Only
 what the media server has out of the box is used, nothing to install on it: the title's TMDB, TheTVDB or IMDb id
 from its built-in metadata, else the title and year; and each episode's air date, which finds the TMDB episode
 whatever the server's numbering. The first run imports your history (all of it, from a
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -397,8 +399,8 @@ def load_config(path):
     with open(path, "rb") as f:
         cfg = expand(tomllib.load(f))
     problems = []
-    if not str(cfg.get("watchlink_url", "")).startswith(("http://", "https://")):
-        problems.append("watchlink_url: the Watchlink server's address, e.g. https://watchlink.metadb.net")
+    if cfg.get("watchlink_url") and not str(cfg["watchlink_url"]).startswith(("http://", "https://")):
+        problems.append("watchlink_url: leave it out (the matcher runs here), or a matcher's address like http://host:8090")
     for p in cfg.get("profiles") or problems.append("add at least one [[profiles]]") or []:
         name = p.get("name") or "?"
         if not p.get("name"):
@@ -431,7 +433,7 @@ def load_config(path):
         problems.append("ui_port: a port number, like 8091")
     if problems:
         raise SystemExit(f"{path} needs fixing:\n  " + "\n  ".join(problems))
-    cfg["watchlink_url"] = cfg["watchlink_url"].rstrip("/")
+    cfg["watchlink_url"] = str(cfg.get("watchlink_url") or "").rstrip("/")
     return cfg
 
 
@@ -514,10 +516,49 @@ WAKE = threading.Event()  # set by the web UI's Sync now and Preview
 PENDING = {"preview": False}
 
 
+MATCHER = {"proc": None, "api": None}
+MATCHER_BIN = os.environ.get("WATCHLINK_SERVER_BIN", "/app/watchlink-server")
+MATCHER_PORT = int(os.environ.get("WATCHLINK_MATCHER_PORT") or 8090)
+
+
+def matcher(cfg):
+    """Where plays go: the matcher, started here on 127.0.0.1 (again if it stopped, or metadb_url changed). A
+    watchlink_url in the config sends them to a matcher elsewhere instead."""
+    if cfg.get("watchlink_url"):
+        return cfg["watchlink_url"]
+    api, proc = str(cfg.get("metadb_url") or "https://metadb.net").rstrip("/"), MATCHER["proc"]
+    if proc is None or proc.poll() is not None or MATCHER["api"] != api:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            proc.wait(10)
+        MATCHER["proc"] = subprocess.Popen([MATCHER_BIN], stdin=subprocess.PIPE,  # it stops when this pipe closes: when the bot stops
+                                           env={**os.environ, "METADB_API_URL": api, "LISTEN": f"127.0.0.1:{MATCHER_PORT}", "STOP_WITH_PARENT": "1"})
+        MATCHER["api"] = api
+    url, started, up = f"http://127.0.0.1:{MATCHER_PORT}", proc is not MATCHER["proc"], False
+    for _ in range(600):  # up; just started, it gets up to a minute to load the anime mappings
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=2) as res:
+                health, up = json.load(res), True
+            if not started or (health.get("anibridge_mappings") and health.get("animeapi")):
+                return url
+        except OSError:
+            if MATCHER["proc"].poll() is not None:
+                raise OSError(f"the matcher ({MATCHER_BIN}) stopped") from None
+        time.sleep(0.1)
+    if up:
+        return url  # without the anime mappings: they keep loading
+    raise OSError("the matcher didn't answer")
+
+
 def run_pass(cfg, state, dry_run):
     with LOCK:
         STATUS["syncing"] = "preview" if dry_run else "sync"
     try:
+        try:
+            cfg = dict(cfg, watchlink_url=matcher(cfg))
+        except OSError as e:
+            log(f"can't start the matcher: {e}")
+            return
         for prof in cfg["profiles"]:
             sync_profile(cfg, prof, state, dry_run)
     finally:
@@ -587,7 +628,7 @@ def main(argv):
             found = first_config()
             CURRENT["cfg"] = found if isinstance(found, dict) else {**CURRENT["cfg"], "setup": found}
     cfg = CURRENT["cfg"]
-    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url']}" + (" (dry run)" if cfg.get("dry_run") else ""))
+    log(f"MetaDB Watchlink: {len(cfg['profiles'])} profile(s), sending to {cfg['watchlink_url'] or cfg.get('metadb_url') or 'https://metadb.net'}" + (" (dry run)" if cfg.get("dry_run") else ""))
     while True:
         cfg = CURRENT["cfg"]
         preview, PENDING["preview"] = PENDING["preview"], False

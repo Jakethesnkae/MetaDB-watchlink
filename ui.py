@@ -42,7 +42,7 @@ def status():
                          "cursor": (state.get(sid) or {}).get("cursor"), "imported": sid in state, "counts": counts.get(sid, {}), **sources.get(sid, {})})
         profiles.append({"name": p["name"], "import": str(p.get("import", "all")), "sources": rows})
     return {**out, "profiles": profiles, "dry_run": bool(cfg.get("dry_run")), "interval_minutes": int(cfg.get("interval_minutes", 5)),
-            "watchlink_url": cfg["watchlink_url"], "metadb_url": str(cfg.get("metadb_url", "https://metadb.net")).rstrip("/"),
+            "watchlink_url": cfg.get("watchlink_url") or "built in", "metadb_url": str(cfg.get("metadb_url", "https://metadb.net")).rstrip("/"),
             "editable": bool(password()), "version": bot.VERSION, "setup": cfg.get("setup")}
 
 

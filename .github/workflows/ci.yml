@@ -8,29 +8,20 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: test
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - name: Server tests (Go)
+      - name: Matcher tests (Go)
         working-directory: server
         run: go vet ./... && go test ./... && go build -o /tmp/watchlink-server .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install "psycopg[binary]==3.2.13"
       - name: Bot, web UI and end-to-end tests
         run: python -m unittest discover -s tests -v
         env:
-          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
           WATCHLINK_SERVER_BIN: /tmp/watchlink-server
 
   # Publishes ghcr.io/jakethesnkae/metadb-watchlink:latest from main, for the compose files.

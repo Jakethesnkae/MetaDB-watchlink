@@ -44,7 +44,7 @@ class FirstStart(unittest.TestCase):
                     time.sleep(0.1)
             self.assertIn("metadb_api_key", status["setup"], "what's missing is shown")
             starter = call("/api/config")["text"]
-            self.assertIn("watchlink_url", starter, "a starter config.toml was written")
+            self.assertIn("metadb_api_key", starter, "a starter config.toml was written")
             filled = starter.replace('metadb_api_key = ""', 'metadb_api_key = "mdb_test"').replace('token = ""', 'token = "plextoken"')
             call("/api/config", {"text": filled})
             for _ in range(50):

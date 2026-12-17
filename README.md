@@ -15,16 +15,15 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 ## How it works
 
 ```
-Plex / Emby / Jellyfin / Silo  ──>  Watchlink bot  ──>  Watchlink server  ──>  MetaDB
-        (your homelab)              (your homelab)       (MetaDB's server)
+Plex, Jellyfin, trackers…  ──>  Watchlink (one container in your homelab: bot + matcher)  ──>  metadb.net's public API
 ```
 
-- **The bot** runs next to your media servers. It reads their watch history, matches each title by the TMDB, IMDb or TheTVDB ID from the server's own metadata, or else by title and year, and sends each play with your MetaDB API key.
-- **The server** runs on the MetaDB server and is written in Go, like MetaDB's own backend (`server/`). MetaDB's public API can't log plays yet, so the server does it: it checks the API key against MetaDB's own key table, looks the title up through MetaDB's API, and logs the play in MetaDB's watch tracking tables, the same way the site's "episodes watched" does. It changes nothing in MetaDB's code.
+- **The bot** (Python) runs next to your media servers. It reads their watch history, and your trackers', with the TMDB, IMDb or TheTVDB ID from their own metadata, or else the title and year.
+- **The matcher** (Go, `server/`) runs inside the same container; the bot starts it on `127.0.0.1`. It finds the MetaDB title and the TMDB episode (see "Matching") and saves each play, rating and watchlist entry through MetaDB's public API with your API key: `PUT /api/v1/me/watched`, `/rating` and `/me/watchlist`, the same as ticking it on the site. Nothing runs on MetaDB's side, and nothing touches its database.
 
 How a play counts on MetaDB:
 
-- **Progress only moves forward.** Watching S02E05 of a show sets "episodes watched" to its 5th episode of season 2 counted from the start (specials don't count). Rewatches, and plays sent twice, change nothing. Earlier episodes not yet logged are logged too, on the same date.
+- **Progress only moves forward.** Watching S02E05 of a show logs it and every earlier episode not logged yet, on the same date (counted from season 1; specials don't count). Rewatches, and plays sent twice, change nothing.
 - **The last episode marks a show Completed**, and a movie is Completed when watched.
 - **A watched title leaves your watchlist**, as on the site.
 - **Imported plays keep their dates**, so an import doesn't flood this week's "Most watched".
@@ -42,7 +41,7 @@ Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo
 
 Numbered by a TheTVDB order, the order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless the server numbers by TMDB).
 
-**Anime fallback.** For anime only, and only when the above can't place an episode, the server tries [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (MIT; hand-checked links between AniDB, TheTVDB and TMDB episodes, updated daily). It downloads them when it starts and once a day (`MAPPINGS_URL`; set it empty to turn the fallback off), along with animeApi (`ANIMEAPI_URL`; AGPL-3.0, downloaded while running and never copied into this repository), which adds the AniDB, AniList and MyAnimeList IDs of titles known by Kitsu or SIMKL IDs. If nothing places an episode, it keeps the numbers your server sent, except AniDB-numbered ones (every season from 1), which aren't counted rather than guessed. A show known only by anime sites' IDs (AniDB, AniList, MyAnimeList, Kitsu, SIMKL) is taken as numbered per entry, every season from 1, as those sites do; `numbering = "anidb"` says so for a whole library.
+**Anime fallback.** For anime only, and only when the above can't place an episode, the matcher tries [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (MIT; hand-checked links between AniDB, TheTVDB and TMDB episodes, updated daily). It downloads them when it starts and once a day (`MAPPINGS_URL`; set it empty to turn the fallback off), along with animeApi (`ANIMEAPI_URL`; AGPL-3.0, downloaded while running and never copied into this repository), which adds the AniDB, AniList and MyAnimeList IDs of titles known by Kitsu or SIMKL IDs. If nothing places an episode, it keeps the numbers your server sent, except AniDB-numbered ones (every season from 1), which aren't counted rather than guessed. A show known only by anime sites' IDs (AniDB, AniList, MyAnimeList, Kitsu, SIMKL) is taken as numbered per entry, every season from 1, as those sites do; `numbering = "anidb"` says so for a whole library.
 
 | Case | What happens |
 | --- | --- |
@@ -121,7 +120,6 @@ Set `ui_password` in `config.toml` to use Sync now, Preview, Matches and Setting
 ### Config
 
 ```toml
-watchlink_url = "https://watchlink.metadb.net"
 interval_minutes = 5
 
 [[profiles]]
@@ -170,46 +168,31 @@ Everything comes into MetaDB; nothing is written back to these services. `config
 
 `connect` signs in once and prints the lines to paste into the config: run it as `docker exec -it metadb-watchlink python bot.py connect simkl`. Passwords are never stored (Stremio's is swapped for its key; Kodi's web server login is the exception, so use `${KODI_PASSWORD}`).
 
-- **Anime trackers** (AniList, MyAnimeList, Kitsu) keep "episodes watched" per season entry. Watchlink sends that as the entry's episode, and the server places it on TMDB through AniBridge's mappings, like an AniDB-numbered file. They don't date each episode, so the entry's last change is used.
-- **Ratings:** the newer one wins. A rating you make on MetaDB after the tracker's is kept. A score a service doesn't date (Kodi, anime trackers) is sent once, and again when you change it.
+- **Anime trackers** (AniList, MyAnimeList, Kitsu) keep "episodes watched" per season entry. Watchlink sends that as the entry's episode, and the matcher places it on TMDB through AniBridge's mappings, like an AniDB-numbered file. They don't date each episode, so the entry's last change is used.
+- **Ratings:** the newer one wins. A rating you make on MetaDB after the tracker's is kept. A score a service doesn't date (Kodi, anime trackers) is sent once, and again when you change it. MetaDB's API dates a rating, and a watchlist entry, when it's saved: imported ones show today's date on MetaDB, unlike plays, which keep theirs.
 - **Watchlist:** added as on MetaDB's own Trakt import, never for a title you're already watching or have watched. Removing it on the service doesn't remove it on MetaDB.
 - **Trakt** isn't a Watchlink source: MetaDB connects to Trakt itself (Settings → Trakt) and brings in history, ratings and watchlist every hour.
 - **Not supported:** Sofa Time, Movie Paradise and Bingebase have no public API. PunchPlay has no personal API key (its API is for apps that sign in with OAuth). Nuvio, Floppy and Scrob don't document how to read your history. WeTrakr's public API isn't out yet. Tofa wasn't found; it's left out until there's a link to it.
 
-## Set up the server (MetaDB's host)
+### The matcher
 
-On the machine that runs MetaDB with its Docker setup (`/opt/metadb`):
+The bot starts it and talks to it on `127.0.0.1:8090` (`WATCHLINK_MATCHER_PORT`). It saves through the MetaDB at `metadb_url` (default `https://metadb.net`). It downloads AniBridge's mappings and animeApi when it starts and once a day (`MAPPINGS_URL`, `ANIMEAPI_URL`; set either empty to turn it off); the first sync waits up to a minute for them. To run it somewhere else, start `/app/watchlink-server` with `LISTEN=0.0.0.0:8090` and set `watchlink_url` in the config.
 
-```bash
-git clone https://github.com/Jakethesnkae/MetaDB-watchlink.git /opt/metadb-watchlink && cd /opt/metadb-watchlink
-docker compose -f compose.server.yml --env-file /opt/metadb/deploy/.env up -d
-curl http://127.0.0.1:8090/health      # {"status": "ok"}
-```
+MetaDB's limit is 40 API requests per 10 seconds per key. Titles are cached for 6 hours, so a long show costs one lookup, and each play, rating or watchlist entry is one write; the bot waits when MetaDB says so (`Retry-After`). A big first import takes a few minutes.
 
-It joins MetaDB's Docker network, reaches the database as `db` and the API as `api:8080`, and listens on `127.0.0.1:8090`. Bots need it over HTTPS at an address like `https://watchlink.metadb.net`:
-
-- **Cloudflare Tunnel:** create a tunnel whose public hostname is `watchlink.metadb.net` → `http://watchlink-server:8090`, then add `COMPOSE_PROFILES=tunnel` and `WATCHLINK_TUNNEL_TOKEN=…` and run the command above again.
-- **Your own reverse proxy:** send `watchlink.metadb.net` to `127.0.0.1:8090` (or set `WATCHLINK_BIND` to listen elsewhere).
-
-The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `rating`, `library_entry` and `watch_event` tables (MetaDB's `web/db/auth.sql` and migrations 0001, 0002 and 0013). If MetaDB ever changes those, update this too. `/health` fails if the tracking tables are missing; it also says how many AniBridge and animeApi entries are loaded.
-
-### Server API
+What the matcher answers, for the bot (`Authorization: Bearer <MetaDB API key>`):
 
 ```
-POST /api/watched/{movie|tv}/{id}
-Authorization: Bearer <MetaDB API key>
-{"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "aired": "2012-04-29", "episode_title": "Garden of Bones",
- "span": 0, "name": "Game of Thrones", "year": 2011, "numbering": "tvdb-default", "ids": {"tmdb": "1399", "tvdb": "121361"}}
-```
-
-`numbering` (optional) says how `season` and `episode` are numbered: `tvdb-default` (TheTVDB's aired order), `tvdb-dvd`, `tvdb-absolute`, `tmdb` or `anidb`. `ids` (optional: `tmdb`, `tvdb`, `anidb`, `anilist`, `mal`, `kitsu`, `simkl`) are the show's: with `{id}` = `search`, anime sites' IDs find the title, and they all feed the anime fallback. `aired` and `episode_title` (optional) find the TMDB episode that aired that day; `span` counts more episodes in the same file (see "Matching"). `{id}` can be `search`: the title is then found by `name` and `year` and proven by `aired`. Otherwise `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
-
-```
+POST /api/watched/{movie|tv}/{id}     {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z", "aired": "2012-04-29",
+                                       "episode_title": "Garden of Bones", "span": 0, "name": "Game of Thrones", "year": 2011,
+                                       "numbering": "tvdb-default", "ids": {"tmdb": "1399", "tvdb": "121361"}}
 POST /api/rating/{movie|tv}/{id}      {"score": 8.5, "rated_at": "2026-12-10T21:30:00Z", "name", "year", "ids"}
-POST /api/watchlist/{movie|tv}/{id}   {"added_at": "2026-12-10T21:30:00Z", "name", "year", "ids"}
+POST /api/watchlist/{movie|tv}/{id}   {"name", "year", "ids"}
+GET  /api/me                          (MetaDB's /api/v1/me: is the key good?)
+GET  /health                          (and how many AniBridge and animeApi entries are loaded)
 ```
 
-The title is found the same way. `score` is 0.5 to 10 in halves. A rating replaces MetaDB's only if it's newer; a title goes on the watchlist only if it isn't tracked yet. The answer is `200 {"id": "m1042", "saved": true}` (`false`: MetaDB kept what it had).
+`{id}` is anything MetaDB's API takes (`550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`), or `search`: the title is then found by anime sites' `ids`, else by `name` and `year`, proven by `aired`. `numbering` says how `season` and `episode` are numbered: `tvdb-default`, `tvdb-dvd`, `tvdb-absolute`, `tmdb` or `anidb`. `span` counts more episodes in the same file. A play answers `{"id": "t87", "progress": 13}` (episodes logged now), or a `note` when it isn't counted; a rating or watchlist entry answers `{"id", "saved"}` (`false`: MetaDB kept what it had). Errors are MetaDB's: `{"error": {"code", "message"}}`, with `Retry-After` on a `429`.
 
 ## License
 
@@ -218,13 +201,11 @@ MIT. See [LICENSE](LICENSE).
 ## Tests
 
 ```bash
-(cd server && go test ./...)                                # the server's tests (Go)
-pip install "psycopg[binary]==3.2.13"
-python -m unittest discover -s tests                        # the bot's and web UI's tests
-TEST_DATABASE_URL=postgresql://… python -m unittest discover -s tests   # plus end to end, on an empty database
+(cd server && go test ./...)               # the matcher's tests (Go)
+python -m unittest discover -s tests       # the bot's, the web UI's and end to end
 ```
 
-The end-to-end test builds the Go server (or uses `WATCHLINK_SERVER_BIN`) and runs the bot against fake Plex and Jellyfin servers, through it, into Postgres with MetaDB's tables, with a fake MetaDB API and fake mapping files. CI runs both and publishes `ghcr.io/jakethesnkae/metadb-watchlink:latest` from `main`.
+The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the bot start it, and runs the bot against fake Plex and Jellyfin servers through it into a fake MetaDB API that logs plays as MetaDB does, with fake mapping files. CI runs both and publishes `ghcr.io/jakethesnkae/metadb-watchlink:latest` from `main`.
 
 ## Not yet
 

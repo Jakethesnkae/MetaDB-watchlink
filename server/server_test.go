@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,10 +94,6 @@ func TestReadPlay(t *testing.T) {
 	if err != nil || w.at.Year() != 2024 {
 		t.Fatal("watchlist", err)
 	}
-}
-
-func TestKeyHash(t *testing.T) { // the value MetaDB's own Go code (internal/core/auth.go hashKey) gives
-	eq(t, keyHash("mdb_test"), "mXJIBxOaARRWthwd151BY-sb39l3rgdXxaA7yUETHts", "hash")
 }
 
 func TestIsAnime(t *testing.T) {
@@ -250,7 +250,57 @@ func TestAnimeSites(t *testing.T) {
 	eq(t, err == nil && obj["kitsu:2"].tmdb == 9, true, "an object of records works too")
 }
 
-func TestDSN(t *testing.T) {
-	eq(t, dsn("postgres://metadb:pw@db:5432/metadb"), "postgres://metadb:pw@db:5432/metadb?sslmode=disable", "no TLS on Docker's network")
-	eq(t, dsn("postgres://u@h/d?sslmode=require"), "postgres://u@h/d?sslmode=require", "said: kept")
+// MetaDB's API as the writes see it: ratings newest first, 2 a page; what was sent.
+func TestWrites(t *testing.T) {
+	ratings := []map[string]any{{"id": "m2", "score": 7, "rated_at": "2026-06-01T00:00:00Z"}, {"id": "m1", "score": 5, "rated_at": "2020-01-01T00:00:00Z"},
+		{"id": "m3", "score": 6, "rated_at": "2019-01-01T00:00:00Z"}}
+	var sent []string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.RequestURI()+" "+string(body))
+		switch {
+		case r.URL.Path == "/api/v1/me/ratings":
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			end := min(len(ratings), page*2)
+			json.NewEncoder(w).Encode(map[string]any{"total_pages": (len(ratings) + 1) / 2, "results": ratings[(page-1)*2 : end]})
+		case r.URL.Path == "/api/v1/me/watched/movie/m9":
+			w.Write([]byte(`{"status": "completed", "progress": 1}`))
+		case r.URL.Path == "/api/v1/me/watched/tv/t5" && r.Method == "PUT":
+			w.Write([]byte(`{"status": "watching", "progress": 3, "episodes": [1, 2, 3]}`))
+		case r.URL.Path == "/api/v1/me/watched/movie/m8":
+			w.Write([]byte(`{"status": ""}`))
+		default:
+			w.WriteHeader(204)
+		}
+	}))
+	defer fake.Close()
+	metadbAPI = fake.URL
+	at := func(y int) time.Time { return time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC) }
+	key := "mdb_writes"
+
+	saved, err := rate(key, "movie", &Title{ID: "m1"}, 8, at(2025))
+	eq(t, [2]any{saved, err}, [2]any{true, error(nil)}, "newer than MetaDB's 2020 rating")
+	eq(t, len(sent), 3, "all of MetaDB's ratings read (2 pages), then one PUT")
+	eq(t, sent[2], `PUT /api/v1/movie/m1/rating {"score":8}`, "the rating sent")
+	saved, _ = rate(key, "movie", &Title{ID: "m2"}, 9, at(2025))
+	eq(t, saved, false, "MetaDB's own rating of June 2026 is newer")
+	saved, _ = rate(key, "movie", &Title{ID: "m1"}, 8, at(2027))
+	eq(t, saved, false, "the same score again")
+	ratings = append([]map[string]any{{"id": "m4", "score": 3, "rated_at": "2026-12-01T00:00:00Z"}}, ratings...) // rated on the site since
+	sent = nil
+	saved, _ = rate(key, "movie", &Title{ID: "m4"}, 9, at(2025))
+	eq(t, [2]any{saved, len(sent)}, [2]any{false, 1}, "the new site rating is found reading one page only, and it's newer")
+
+	sent = nil
+	var show Title
+	json.Unmarshal([]byte(`{"id": "t5", "tmdb_id": 5, "number_of_episodes": 10, "seasons": [{"season_number": 1, "episode_count": 10}]}`), &show)
+	n, err := markWatched(key, "tv", &show, 1, 3, at(2025), 0)
+	eq(t, [2]any{*n, err}, [2]any{3, error(nil)}, "MetaDB's count")
+	eq(t, sent[0], `PUT /api/v1/me/watched/tv/t5 {"episodes":[{"number":1},{"number":2},{"number":3}],"watched_at":"2025-01-01T00:00:00Z"}`, "S01E03 and those before")
+
+	ok, _ := addToWatchlist(key, "movie", &Title{ID: "m9"})
+	eq(t, ok, false, "watched: not put on the watchlist")
+	sent = nil
+	ok, _ = addToWatchlist(key, "movie", &Title{ID: "m8"})
+	eq(t, [2]any{ok, sent[len(sent)-1]}, [2]any{true, "PUT /api/v1/me/watchlist/movie/m8 "}, "added")
 }

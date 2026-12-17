@@ -229,7 +229,7 @@
           <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode. For anime, AniBridge's mappings are the fallback, and AniList, MyAnimeList, Kitsu and SIMKL IDs are understood through AniBridge and animeApi.</li>
           <li><b>Safe:</b> progress only moves forward, and nothing on MetaDB is ever removed. A rating made later on MetaDB wins over an older one, and a title you're watching isn't put back on your watchlist. Anything that can't be proven is skipped and listed under History.</li>
         </ul>
-        <p>Sending to <span class="mono" id="about-url"></span>. <a href="https://github.com/Jakethesnkae/MetaDB-watchlink" target="_blank" rel="noopener">Source and help on GitHub</a>.</p>
+        <p>Saving through MetaDB's API at <span class="mono" id="about-url"></span>. <a href="https://github.com/Jakethesnkae/MetaDB-watchlink" target="_blank" rel="noopener">Source and help on GitHub</a>.</p>
       </div>
     </section>
   </main>
@@ -283,7 +283,7 @@ function renderStatus() {
       : ["Fill in config.toml in the bot's config folder (on Unraid: appdata/metadb-watchlink), or set a web UI password to do it here. Syncing starts as soon as it's valid. What's missing:"]));
     $("setup-problems").textContent = s.setup;
   }
-  $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url;
+  $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
   for (const id of ["sync", "preview", "m-add"]) {
     $(id).disabled = !s.editable || (id !== "m-add" && !!s.syncing);
     $(id).title = s.editable ? "" : "Set ui_password in config.toml to use this";

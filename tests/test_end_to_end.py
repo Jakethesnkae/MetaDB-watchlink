@@ -1,17 +1,16 @@
-"""The bot against fake Plex and Jellyfin servers, through the Watchlink server (the Go program in server/), into a real
-Postgres with MetaDB's tables, with a fake MetaDB API and fake mapping files. Needs TEST_DATABASE_URL (an empty
-database), and Go or WATCHLINK_SERVER_BIN (a built server); skipped without them."""
+"""The bot against fake Plex and Jellyfin servers, through the matcher (the Go program in server/, started by the bot as
+in its container), into a fake MetaDB API that keeps what's logged as MetaDB does, with fake mapping files. Needs Go
+or WATCHLINK_SERVER_BIN (a built matcher); skipped without them."""
 
-import base64
-import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import time
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import sys
 import tempfile
 import threading
@@ -24,12 +23,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
 
-DB = os.environ.get("TEST_DATABASE_URL")
 SERVER_DIR = Path(__file__).resolve().parent.parent / "server"
-
-
-def key_hash(key):  # how MetaDB stores API keys
-    return base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()).rstrip(b"=").decode()
 
 
 def server_binary():
@@ -48,29 +42,6 @@ def free_port():
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 KEY = "mdb_" + "a" * 64
-
-# The parts of MetaDB's schema the server touches (web/db/auth.sql and migrations 0002, 0013), as MetaDB creates them.
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS "user" (id text PRIMARY KEY, name text NOT NULL, email text NOT NULL UNIQUE, "emailVerified" boolean NOT NULL,
-  username text UNIQUE, banned boolean, "banExpires" timestamptz);
-CREATE TABLE IF NOT EXISTS apikey (id text PRIMARY KEY, "configId" text NOT NULL, "referenceId" text NOT NULL, key text NOT NULL,
-  enabled boolean, "lastRequest" timestamptz, "expiresAt" timestamptz, "createdAt" timestamptz NOT NULL, "updatedAt" timestamptz NOT NULL);
-CREATE TABLE IF NOT EXISTS entity (id bigserial PRIMARY KEY, kind text NOT NULL, tmdb_id integer, name text, image_path text,
-  release_date text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE (kind, tmdb_id));
-CREATE TABLE IF NOT EXISTS watchlist (user_id text NOT NULL, entity_id bigint NOT NULL, added_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, entity_id));
-CREATE TABLE IF NOT EXISTS library_entry (user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-  entity_id bigint NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
-  status text NOT NULL CHECK (status IN ('watching', 'completed', 'on_hold', 'dropped')),
-  progress int NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100000), updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, entity_id));
-CREATE TABLE IF NOT EXISTS watch_event (id bigserial PRIMARY KEY, user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-  entity_id bigint NOT NULL REFERENCES entity(id) ON DELETE CASCADE, episode int, minutes int NOT NULL DEFAULT 0,
-  watched_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS rating (user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, entity_id bigint NOT NULL REFERENCES entity(id),
-  score numeric(3, 1) NOT NULL CHECK (score BETWEEN 0.5 AND 10 AND score * 2 = floor(score * 2)), rated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, entity_id));
-"""
 
 SHOW = {"tmdb_id": 1399, "name": "Game of Thrones", "poster_path": "/got.jpg", "first_air_date": "2011-04-17", "number_of_episodes": 20,
         "episode_run_time": [57], "seasons": [{"season_number": 0, "episode_count": 3}, {"season_number": 1, "episode_count": 10},
@@ -134,8 +105,37 @@ JELLYFIN_ITEMS = [  # newest played first
 ]
 
 
+# What the fake MetaDB has logged: title id -> {episode number: day}; status; ratings (score, when); watchlist.
+LOGGED, STATUS, RATINGS, WATCHLIST = {}, {}, {"m2001": (7.0, "2026-06-01T00:00:00Z")}, {"t87"}
+EPISODES = {"t87": 20, "t300": 37}  # TMDB's episode counts (movies: 1)
+
+
 class Fakes(BaseHTTPRequestHandler):
     """MetaDB's API, Plex and Jellyfin, by path."""
+
+    def do_PUT(self):
+        p = urlparse(self.path).path
+        if self.headers.get("Authorization") != f"Bearer {KEY}":
+            return self.json(401, {"error": {"code": "invalid_api_key", "message": "nope"}})
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        m = re.fullmatch(r"/api/v1/me/watched/(movie|tv)/(\w+)", p)
+        if m:  # as MetaDB's core.SetWatched: plays already logged aren't logged twice; the last episode completes a show
+            tid, day = m[2], (body.get("watched_at") or "now")[:10]
+            nums = [1] if m[1] == "movie" else [e["number"] for e in body["episodes"]]
+            for n in nums:
+                LOGGED.setdefault(tid, {}).setdefault(n, day)
+            STATUS[tid] = "completed" if len(LOGGED[tid]) >= EPISODES.get(tid, 1) else "watching"
+            WATCHLIST.discard(tid)
+            return self.json(200, {"status": STATUS[tid], "progress": len(LOGGED[tid]), "episodes": sorted(LOGGED[tid])})
+        m = re.fullmatch(r"/api/v1/(movie|tv)/(\w+)/rating", p)
+        if m:
+            RATINGS[m[2]] = (body["score"], datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
+            return self.json(204, None)
+        m = re.fullmatch(r"/api/v1/me/watchlist/(movie|tv)/(\w+)", p)
+        if m:
+            WATCHLIST.add(m[2])
+            return self.json(204, None)
+        self.json(404, {})
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -162,6 +162,15 @@ class Fakes(BaseHTTPRequestHandler):
                 {"name": "Season 2", "episodes": [tmdb(2, e) for e in range(1, 6)]},
                 {"name": "Season 3", "episodes": [tmdb(2, e) for e in range(6, 11)]}]}}
             searches = {("tv", "Game of Thrones"): [remake, got], ("movie", "Fight Club"): [fc, {"id": "m77", "tmdb_id": 77, "title": "Fight Club", "release_date": "2023-05-01"}]}
+            if p == "/api/v1/me":
+                return self.json(200, {"username": "jake"})
+            if p == "/api/v1/me/ratings":  # newest first, 50 a page
+                rows = sorted(({"id": i, "score": sc, "rated_at": at} for i, (sc, at) in RATINGS.items()), key=lambda r: r["rated_at"], reverse=True)
+                page = int(q.get("page", 1))
+                return self.json(200, {"page": page, "total_pages": max(1, -(-len(rows) // 50)), "results": rows[(page - 1) * 50:page * 50]})
+            m = re.fullmatch(r"/api/v1/me/watched/(movie|tv)/(\w+)", p)
+            if m:
+                return self.json(200, {"status": STATUS.get(m[2], ""), "progress": len(LOGGED.get(m[2], {}))})
             if p.startswith("/api/v1/search/"):
                 return self.json(200, {"results": searches.get((p.rsplit("/", 1)[1], q.get("q")), [])})
             return self.json(200, known[p]) if p in known else self.json(404, {"error": {"code": "not_found", "message": "No title with that id."}})
@@ -196,7 +205,7 @@ class Fakes(BaseHTTPRequestHandler):
         self.json(404, {})
 
     def json(self, status, body):
-        data = json.dumps(body).encode()
+        data = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -213,69 +222,45 @@ def serve(handler):
     return f"http://127.0.0.1:{httpd.server_address[1]}", httpd
 
 
-@unittest.skipUnless(DB, "set TEST_DATABASE_URL to an empty Postgres database")
 class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import psycopg
-
-        cls.psycopg = psycopg
-        with psycopg.connect(DB) as c:
-            c.execute(SCHEMA)
-            c.execute("""INSERT INTO "user" (id, name, email, "emailVerified", username) VALUES ('u-jake', 'Jake', 'jake@example.com', true, 'jake')
-                         ON CONFLICT DO NOTHING""")
-            c.execute("""INSERT INTO apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt")
-                         VALUES ('k1', 'default', 'u-jake', %s, true, now(), now()) ON CONFLICT DO NOTHING""", (key_hash(KEY),))
-            c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (300, 'tv', 1429), (1042, 'movie', 550), (2000, 'movie', 11645), "
-                      "(2001, 'movie', 11646) ON CONFLICT DO NOTHING")
-            c.execute("INSERT INTO watchlist (user_id, entity_id) VALUES ('u-jake', 87) ON CONFLICT DO NOTHING")
-        cls.fakes, cls.fakes_httpd = serve(Fakes)
         binary = server_binary()
         if not binary:
             raise unittest.SkipTest("needs Go, or WATCHLINK_SERVER_BIN")
-        port = free_port()
-        cls.server = subprocess.Popen([binary], env={**os.environ, "DATABASE_URL": DB, "METADB_API_URL": cls.fakes, "PORT": str(port),
-                                                      "MAPPINGS_URL": f"{cls.fakes}/mappings.json", "ANIMEAPI_URL": f"{cls.fakes}/animeapi.json"},
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        cls.watchlink = f"http://127.0.0.1:{port}"
-        for _ in range(100):  # up, with both mapping files loaded
-            try:
-                with urllib.request.urlopen(f"{cls.watchlink}/health", timeout=2) as res:
-                    health = json.load(res)
-                if health["anibridge_mappings"] and health["animeapi"]:
-                    break
-            except OSError:
-                pass
-            time.sleep(0.1)
-        else:
-            cls.server.kill()
-            raise RuntimeError("the Watchlink server didn't start: " + cls.server.communicate()[0])
+        cls.fakes, cls.fakes_httpd = serve(Fakes)
+        cls.patches = [mock.patch.object(bot, "MATCHER_BIN", binary), mock.patch.object(bot, "MATCHER_PORT", free_port()),
+                       mock.patch.dict(os.environ, {"MAPPINGS_URL": f"{cls.fakes}/mappings.json", "ANIMEAPI_URL": f"{cls.fakes}/animeapi.json"})]
+        for p in cls.patches:
+            p.start()
+        cls.watchlink = bot.matcher({"metadb_url": cls.fakes})  # started as in the container, with both mapping files loaded
         cls.tmp = tempfile.mkdtemp()
-        bot.STATE = os.path.join(cls.tmp, "state.json")
+        cls.patches += [mock.patch.object(bot, name, os.path.join(cls.tmp, f"{name.lower()}.json")) for name in ("STATE", "EVENTS_FILE", "LIBRARY_FILE")]
+        for p in cls.patches[-3:]:
+            p.start()
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.terminate()
-        cls.server.wait(timeout=10)
+        bot.MATCHER["proc"].terminate()
+        bot.MATCHER["proc"].wait(timeout=10)
+        for p in cls.patches:
+            p.stop()
         cls.fakes_httpd.shutdown()
         cls.fakes_httpd.server_close()
 
     def cfg(self, key=KEY):
-        return {"watchlink_url": self.watchlink, "profiles": [{"name": "jake", "metadb_api_key": key, "import": "all", "sources": [
+        return {"metadb_url": self.fakes, "profiles": [{"name": "jake", "metadb_api_key": key, "import": "all", "sources": [
             {"type": "plex", "url": self.fakes, "token": "plextoken"},
             {"type": "jellyfin", "url": self.fakes, "api_key": "jfkey", "user": "jake", "numbering": "tvdb"}]}]}
-
-    def rows(self, sql):
-        with self.psycopg.connect(DB) as c:
-            return c.execute(sql).fetchall()
 
     def test_sync(self):
         cfg, state, said = self.cfg(), {}, []
         with mock.patch.object(bot, "log", side_effect=said.append):
-            bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
+            bot.run_pass(cfg, state, dry_run=False)
         said = "\n".join(said)
-        self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 19), (300, "watching", 30), (1042, "completed", 1)], "never the 2026 remake")
+        library = lambda: {i: (STATUS[i], len(LOGGED[i])) for i in ("t87", "t300", "m1042")}  # noqa: E731
+        self.assertEqual(library(), {"t87": ("watching", 19), "t300": ("watching", 30), "m1042": ("completed", 1)}, "never the 2026 remake")
+        self.assertNotIn("t999", LOGGED)
         for line in ("logged Game of Thrones S01E01 -> t87",
                      "skipped Deleted Movie: No movie on MetaDB matches 'Deleted Movie'",
                      "Game of Thrones S00E01: not counted, specials aren't counted",
@@ -294,60 +279,54 @@ class EndToEnd(unittest.TestCase):
                      "logged Fight Club -> m1042",
                      "skipped Fight Club: No movie on MetaDB matches 'Fight Club'"):  # two of them and no year: not guessed
             self.assertIn(line, said)
-        got = self.rows("SELECT episode, minutes, to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 87 ORDER BY episode")
-        self.assertEqual([g[0] for g in got], list(range(1, 20)))
-        self.assertEqual(got[0], (1, 57, "2025-01-01"), "S01E01 on the day Plex says")
-        self.assertEqual(got[1][2], "2025-01-02", "S01E02 to S02E02 filled in on the day S02E02 was watched")
-        self.assertEqual(got[15][2], "2025-01-02", "S02E06, from TheTVDB's S03E01 on Plex")
-        self.assertEqual(got[17][2], "2025-01-03", "S02E08, from the two-episode file")
-        self.assertEqual(self.rows("SELECT name, image_path FROM entity WHERE id = 87"), [("Game of Thrones", "/got.jpg")])
-        self.assertEqual(self.rows("SELECT count(*) FROM watchlist"), [(0,)], "watched titles leave the watchlist")
-        self.assertEqual(self.rows("SELECT to_char(watched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM watch_event WHERE entity_id = 1042"),
-                         [("2025-01-03",)], "dated plays go first, so later copies change nothing")
-        self.assertTrue(self.rows("""SELECT "lastRequest" IS NOT NULL FROM apikey""")[0][0])
+        got = LOGGED["t87"]
+        self.assertEqual(sorted(got), list(range(1, 20)))
+        self.assertEqual(got[1], "2025-01-01", "S01E01 on the day Plex says")
+        self.assertEqual(got[2], "2025-01-02", "S01E02 to S02E02 filled in on the day S02E02 was watched")
+        self.assertEqual(got[16], "2025-01-02", "S02E06, from TheTVDB's S03E01 on Plex")
+        self.assertEqual(got[18], "2025-01-03", "S02E08, from the two-episode file")
+        self.assertNotIn("t87", WATCHLIST, "watched titles leave the watchlist")
+        self.assertEqual(LOGGED["m1042"], {1: "2025-01-03"}, "dated plays go first, so later copies change nothing")
         with open(bot.STATE) as f:
             saved = json.load(f)
         self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.
-        before = self.rows("SELECT count(*) FROM watch_event")
-        bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
-        self.assertEqual(self.rows("SELECT count(*) FROM watch_event"), before)
+        before = json.dumps(LOGGED, sort_keys=True)
+        bot.run_pass(cfg, state, dry_run=False)
+        self.assertEqual(json.dumps(LOGGED, sort_keys=True), before)
 
         # A new play arrives later.
         PLEX_HISTORY.insert(0, {"type": "episode", "grandparentKey": "/library/metadata/10", "grandparentTitle": "Game of Thrones",
                                 "parentIndex": 2, "index": 10, "viewedAt": 1736000000})
-        bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
-        self.assertEqual(self.rows("SELECT status, progress FROM library_entry WHERE entity_id = 87"), [("completed", 20)])
+        bot.run_pass(cfg, state, dry_run=False)
+        self.assertEqual(library()["t87"], ("completed", 20))
         got = bot.LIBRARY["t87"]
         self.assertEqual((got["title"], got["progress"], got["episodes"], got["anime"], got["media"]), ("Game of Thrones", 20, 20, False, "tv"))
         self.assertEqual(bot.LIBRARY["m1042"]["title"], "Fight Club")
 
     def test_ratings_and_watchlist(self):
-        from datetime import datetime, timezone
         import sources
 
         def send(item):
             return bot.send(self.watchlink, KEY, item, dry_run=False)[:2]
         at = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)  # noqa: E731
-        try:
-            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 8.0, at(2025))), ("rated", ""))
-            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 6.0, at(2024)))[0], "unchanged", "an older rating doesn't win")
-            self.assertEqual(self.rows("SELECT score::float FROM rating WHERE entity_id = 2000"), [(8.0,)])
-            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 9.5, at(2026)))[0], "rated", "a newer one does")
-            self.assertEqual(self.rows("SELECT score::float, rated_at = '2026-01-01Z' FROM rating WHERE entity_id = 2000"), [(9.5, True)])
-            self.assertEqual(self.rows("SELECT name FROM entity WHERE id = 2000"), [("Ran",)])
-            self.assertEqual(send(sources.listed("movie", {"tmdb": "11645"}, "Ran", None, at(2025)))[0], "listed")
-            self.assertEqual(send(sources.listed("movie", {"tmdb": "11645"}, "Ran", None, None))[0], "unchanged", "already there")
-            self.rows("INSERT INTO library_entry (user_id, entity_id, status, progress) VALUES ('u-jake', 2001, 'completed', 1) RETURNING 1")
-            self.assertEqual(send(sources.listed("movie", {"tmdb": "11646"}, "Kagemusha", None, None))[0], "unchanged", "watched: not wanted any more")
-            self.assertEqual(self.rows("SELECT entity_id FROM watchlist WHERE entity_id >= 2000"), [(2000,)])
-            bad = sources.rating("movie", {"tmdb": "11645"}, "Ran", None, 8.0, None)
-            bad["score"] = 8.3
-            self.assertEqual(send(bad)[0], "skipped", "the server checks the score")
-        finally:
-            self.rows("DELETE FROM watchlist WHERE entity_id >= 2000 RETURNING 1")
-            self.rows("DELETE FROM library_entry WHERE entity_id >= 2000 RETURNING 1")
+        self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 8.0, at(2025))), ("rated", ""))
+        self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 6.0, at(2024)))[0], "unchanged", "an older rating doesn't win")
+        self.assertEqual(RATINGS["m2000"][0], 8.0)
+        self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 9.5, datetime.now(timezone.utc) + timedelta(seconds=5)))[0], "rated",
+                         "a newer one does (a date ahead counts as now)")
+        self.assertEqual(RATINGS["m2000"][0], 9.5)
+        self.assertEqual(send(sources.rating("movie", {"tmdb": "11646"}, "Kagemusha", None, 9.0, at(2025)))[0], "unchanged",
+                         "rated on MetaDB in June 2026: kept")
+        self.assertEqual(send(sources.listed("movie", {"tmdb": "11645"}, "Ran", None, at(2025)))[0], "listed")
+        self.assertIn("m2000", WATCHLIST)
+        STATUS["m2001"] = "completed"
+        self.assertEqual(send(sources.listed("movie", {"tmdb": "11646"}, "Kagemusha", None, None))[0], "unchanged", "watched: not wanted any more")
+        self.assertNotIn("m2001", WATCHLIST)
+        bad = sources.rating("movie", {"tmdb": "11645"}, "Ran", None, 8.0, None)
+        bad["score"] = 8.3
+        self.assertEqual(send(bad)[0], "skipped", "the matcher checks the score")
 
     def test_bad_key(self):
         play = {"media": "movie", "ids": {"tmdb": "550"}, "at": None, "label": "Fight Club"}

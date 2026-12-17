@@ -1,8 +1,7 @@
-// MetaDB Watchlink server: saves plays sent by Watchlink bots into a MetaDB account.
+// MetaDB Watchlink's matcher: finds the MetaDB title and TMDB episode for each play a Watchlink bot reads, and saves
+// it on MetaDB through MetaDB's public API with the bot's API key (PUT /me/watched, /rating, /me/watchlist).
 //
-// Runs on the MetaDB server, next to MetaDB's containers, and changes nothing in MetaDB's code. It checks the MetaDB
-// API key the bot sends against MetaDB's own apikey table, reads the title through MetaDB's public API, and logs the
-// play in MetaDB's watch tracking tables (library_entry, watch_event) the way the site's "episodes watched" does.
+// It runs inside the bot's container, on 127.0.0.1 (bot.py starts it). Nothing runs on MetaDB's side.
 //
 //	POST /api/watched/{movie|tv}/{id}   Authorization: Bearer <MetaDB API key>
 //	     {"season": 2, "episode": 5, "watched_at": "2026-12-10T21:30:00Z",   (all optional for a movie)
@@ -13,12 +12,11 @@
 //	{id} can be "search": the title is then found by anime sites' ids, else by name and year (see identify).
 //	POST /api/rating/{movie|tv}/{id}    {"score": 8.5, "rated_at": "…", "name", "year", "ids"}   (0.5 to 10; the newer rating wins)
 //	POST /api/watchlist/{movie|tv}/{id} {"added_at": "…", "name", "year", "ids"}   (skipped once you track the title)
-//	GET  /api/me                        Authorization: Bearer <MetaDB API key>   (200 if the key works)
+//	GET  /api/me                        Authorization: Bearer <MetaDB API key>   (MetaDB's /api/v1/me: 200 if the key works)
 //	GET  /health
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,18 +24,15 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	_ "github.com/lib/pq"
 )
 
-var metadbAPI = strings.TrimRight(env("METADB_API_URL", "http://api:8080"), "/")
+var metadbAPI = strings.TrimRight(env("METADB_API_URL", "https://metadb.net"), "/")
 
 func env(k, def string) string {
 	if v, ok := os.LookupEnv(k); ok {
@@ -55,7 +50,7 @@ var (
 	idKeys     = map[string]bool{"tmdb": true, "tvdb": true, "anidb": true, "anilist": true, "mal": true, "kitsu": true, "simkl": true}
 )
 
-type server struct{ db *sql.DB }
+type server struct{}
 
 func answer(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -74,16 +69,11 @@ func fail(w http.ResponseWriter, err error) {
 		answer(w, f.Status, map[string]any{"error": map[string]string{"code": f.Code, "message": f.Message}})
 		return
 	}
-	log.Printf("database error: %v", err)
-	answer(w, 503, map[string]any{"error": map[string]string{"code": "db_unavailable", "message": "MetaDB's database had a problem. Try again."}})
+	log.Printf("error: %v", err)
+	answer(w, 500, map[string]any{"error": map[string]string{"code": "internal", "message": "Something went wrong: " + err.Error()}})
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
-	var one int
-	if err := s.db.QueryRow("SELECT 1 FROM watch_event LIMIT 1").Scan(&one); err != nil && err != sql.ErrNoRows { // also confirms the tracking tables exist
-		answer(w, 503, map[string]any{"error": map[string]string{"code": "db_unavailable", "message": "MetaDB's database can't be reached."}})
-		return
-	}
 	answer(w, 200, map[string]any{"status": "ok", "anibridge_mappings": len(*mappings.Load()), "animeapi": len(*animeAPI.Load())})
 }
 
@@ -94,15 +84,14 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		fail(w, &Fail{401, "unauthorized", "Send your MetaDB API key: `Authorization: Bearer <key>`.", ""})
 		return
 	}
-	if _, err := userFor(s.db, m[1]); err != nil {
-		var f *Fail
-		if !errors.As(err, &f) {
-			err = &Fail{503, "db_unavailable", "MetaDB's database can't be reached.", ""}
-		}
+	var me struct {
+		Username string `json:"username"`
+	}
+	if err := apiGet("/api/v1/me", m[1], &me); err != nil {
 		fail(w, err)
 		return
 	}
-	answer(w, 200, map[string]bool{"ok": true})
+	answer(w, 200, map[string]any{"ok": true, "username": me.Username})
 }
 
 // play is a request body, checked.
@@ -254,16 +243,11 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	userID, err := userFor(s.db, key)
-	if err != nil {
-		fail(w, err)
-		return
-	}
 	var result map[string]any
 	if action == "watched" {
-		result, err = s.place(media, ref, key, userID, p)
+		result, err = s.place(media, ref, key, p)
 	} else {
-		result, err = s.keep(action, media, ref, key, userID, p)
+		result, err = s.keep(action, media, ref, key, p)
 	}
 	if err != nil {
 		fail(w, err)
@@ -274,16 +258,16 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 
 // keep saves a rating or a watchlist entry. "saved" is false when MetaDB keeps what it has: a rating made there
 // later, or a title already tracked or on the watchlist.
-func (s *server) keep(action, media, ref, key, userID string, p *play) (map[string]any, error) {
+func (s *server) keep(action, media, ref, key string, p *play) (map[string]any, error) {
 	t, err := findTitle(media, ref, key, p)
 	if err != nil {
 		return nil, err
 	}
 	var saved bool
 	if action == "rating" {
-		saved, err = rate(s.db, userID, t, p.score, p.at)
+		saved, err = rate(key, media, t, p.score, p.at)
 	} else {
-		saved, err = addToWatchlist(s.db, userID, t, p.at)
+		saved, err = addToWatchlist(key, media, t)
 	}
 	if err != nil {
 		return nil, err
@@ -319,7 +303,7 @@ func findTitle(media, ref, key string, p *play) (*Title, error) {
 }
 
 // place finds the title and TMDB episode for a play and logs it.
-func (s *server) place(media, ref, key, userID string, p *play) (map[string]any, error) {
+func (s *server) place(media, ref, key string, p *play) (map[string]any, error) {
 	t, err := findTitle(media, ref, key, p)
 	if err != nil {
 		return nil, err
@@ -354,7 +338,7 @@ func (s *server) place(media, ref, key, userID string, p *play) (map[string]any,
 		out["progress"], out["note"] = nil, unplaced
 		return out, nil
 	}
-	progress, err := markWatched(s.db, userID, media, t, season, episode, p.at, p.span)
+	progress, err := markWatched(key, media, t, season, episode, p.at, p.span)
 	if err != nil {
 		return nil, err
 	}
@@ -387,33 +371,18 @@ func (s *status) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// dsn adds sslmode=disable when the address doesn't say: MetaDB's database runs on its Docker network without TLS.
-func dsn(addr string) string {
-	u, err := url.Parse(addr)
-	if err != nil || u.Scheme == "" || u.Query().Has("sslmode") {
-		return addr
-	}
-	q := u.Query()
-	q.Set("sslmode", "disable")
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
 func main() {
-	addr := os.Getenv("DATABASE_URL")
-	if addr == "" {
-		log.Fatal("Set DATABASE_URL to MetaDB's database (the same one MetaDB's api container uses).")
+	if os.Getenv("STOP_WITH_PARENT") != "" { // started by bot.py: its end, however it ends, closes our stdin
+		go func() {
+			io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}()
 	}
-	db, err := sql.Open("postgres", dsn(addr))
-	if err != nil {
-		log.Fatal(err)
-	}
-	db.SetMaxOpenConns(10)
-	port := env("PORT", "8090")
-	log.Printf("MetaDB Watchlink server on port %s, MetaDB API at %s", port, metadbAPI)
+	listen := env("LISTEN", "127.0.0.1:"+env("PORT", "8090"))
+	log.Printf("MetaDB Watchlink matcher on %s, MetaDB API at %s", listen, metadbAPI)
 	go refreshMappings(env("MAPPINGS_URL", "https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json"),
 		env("ANIMEAPI_URL", "https://animeapi.my.id/animeApi.json"))
-	s := &server{db}
+	s := &server{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /api/me", s.me)
@@ -423,6 +392,6 @@ func main() {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, &Fail{404, "not_found", "No such endpoint.", ""})
 	})
-	srv := &http.Server{Addr: ":" + port, Handler: logged(mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: listen, Handler: logged(mux), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
