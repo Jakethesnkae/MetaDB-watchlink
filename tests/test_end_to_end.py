@@ -82,7 +82,11 @@ def aot(e, played, s=1):  # Jellyfin's AniDB plugin: the series has an AniDB id 
             "UserData": {"LastPlayedDate": f"2025-01-03T{played}:00.0000000Z"}}
 
 
+ANIMEAPI = [{"kitsu": 7442, "anidb": 9541, "themoviedb": 1429, "themoviedb_type": "tv"}]  # animeApi's record for it
+
+
 JELLYFIN_ITEMS = [  # newest played first
+    {**aot(5, "11:48"), "SeriesId": "s3", "SeriesName": "Shingeki no Kyojin"},  # known by its Kitsu id only -> animeApi -> AniBridge: S02E05
     aot(20, "11:47"),        # outside AniBridge's mapping, no air date -> not counted
     aot(1, "11:46", s=0),    # AniBridge: no TMDB counterpart -> not counted
     aot(3, "11:45"),         # AniDB's entry 9541 episode 3 -> TMDB S02E03 (AniBridge)
@@ -147,6 +151,8 @@ class Fakes(BaseHTTPRequestHandler):
             return self.json(200, {"Name": "Game of Thrones", "ProductionYear": 2011, "ProviderIds": {}})
         if p == "/Users/u1/Items/s2":
             return self.json(200, {"Name": "Attack on Titan Season 2", "ProviderIds": {"AniDB": "9541"}})
+        if p == "/Users/u1/Items/s3":  # Jellyfin's Kitsu plugin
+            return self.json(200, {"Name": "Shingeki no Kyojin", "ProviderIds": {"Kitsu": "7442"}})
         if p == "/Users/u1/Items":
             start, size = int(q["StartIndex"]), int(q["Limit"])
             return self.json(200, {"Items": JELLYFIN_ITEMS[start:start + size]})
@@ -190,6 +196,7 @@ class EndToEnd(unittest.TestCase):
         cls.watchlink, cls.watchlink_httpd = serve(server.Handler)
         server.Handler.log_message = lambda *a: None
         server.load_mappings(json.dumps(MAPPINGS).encode())
+        server.load_animeapi(json.dumps(ANIMEAPI).encode())
         cls.tmp = tempfile.mkdtemp()
         bot.STATE = os.path.join(cls.tmp, "state.json")
 
@@ -214,7 +221,7 @@ class EndToEnd(unittest.TestCase):
             bot.sync_profile(cfg, cfg["profiles"][0], state, dry_run=False)
         said = "\n".join(said)
         self.assertEqual(self.rows("SELECT entity_id, status, progress FROM library_entry ORDER BY entity_id"),
-                         [(87, "watching", 19), (300, "watching", 28), (1042, "completed", 1)], "never the 2026 remake")
+                         [(87, "watching", 19), (300, "watching", 30), (1042, "completed", 1)], "never the 2026 remake")
         for line in ("logged Game of Thrones S01E01 -> t87",
                      "skipped Deleted Movie: No movie on MetaDB matches 'Deleted Movie'",
                      "Game of Thrones S00E01: not counted, specials aren't counted",
@@ -227,6 +234,7 @@ class EndToEnd(unittest.TestCase):
                      "logged Attack on Titan S01E03 -> t300",                  # AniDB numbering, no date: AniBridge -> TMDB S02E03, the 28th
                      "Attack on Titan S00E01: not counted, AniBridge's mappings say it has no TMDB counterpart",
                      "Attack on Titan S01E20: not counted, it's numbered by AniDB",
+                     "logged Shingeki no Kyojin S01E05 -> t300",               # Kitsu id -> animeApi -> TMDB 1429 + AniDB 9541 -> S02E05, the 30th
                      "logged Game of Thrones S02E07-E08 -> t87",               # one file, two episodes, found by title: 17 and 18
                      "logged Game of Thrones S03E04 -> t87",                   # Jellyfin numbering = "tvdb" -> TMDB S02E09
                      "logged Fight Club -> m1042",

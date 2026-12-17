@@ -336,7 +336,7 @@ def _keep(pairs):
     """json.load hook that keeps only what's needed while parsing (the whole file is hundreds of MB as objects):
     sources numbered by AniDB, TheTVDB or TMDB, and their TMDB targets."""
     if any(isinstance(v, _Targets) for _, v in pairs):  # the top level: {source: targets}
-        return {k: v for k, v in pairs if isinstance(v, _Targets) and v and k.split(":")[0] in ("anidb", "tvdb_show", "tmdb_show")}
+        return {k: v for k, v in pairs if isinstance(v, _Targets) and v and k.split(":")[0] in ("anidb", "anilist", "mal", "tvdb_show", "tmdb_show")}
     if pairs and all(isinstance(v, dict) and ":" in k for k, v in pairs):  # targets: {target: {range: range}}
         return _Targets((k, v) for k, v in pairs if k.startswith(("tmdb_show:", "tmdb_movie:")))
     return dict(pairs)
@@ -347,17 +347,64 @@ def load_mappings(data):  # shortcut: a pure-Python parse holds up requests for 
     _mappings = json.loads(data, object_pairs_hook=_keep)
 
 
+# animeApi (github.com/nattadasu/animeApi, AGPL-3.0, downloaded while running, not copied here) links anime sites'
+# ids to each other and to TMDB's show or movie: the way in for Kitsu and SIMKL, which AniBridge doesn't cover.
+ANIMEAPI_URL = os.environ.get("ANIMEAPI_URL", "https://animeapi.my.id/animeApi.json")
+ANIME_SITES = {"anilist": "anilist", "mal": "myanimelist", "kitsu": "kitsu", "simkl": "simkl"}  # our key: animeApi's
+_animeapi = {}
+
+
+def load_animeapi(data):
+    """Indexes animeApi's records by "site:id", keeping only the ids used here."""
+    global _animeapi
+    records = json.loads(data)
+    records = records.values() if isinstance(records, dict) else records
+    index = {}
+    for r in records:
+        if not isinstance(r, dict):
+            continue
+        keep = {"tmdb": r.get("themoviedb"), "type": r.get("themoviedb_type"), "anidb": r.get("anidb"),
+                "anilist": r.get("anilist"), "mal": r.get("myanimelist")}
+        for ours, theirs in ANIME_SITES.items():
+            if isinstance(r.get(theirs), int):
+                index[f"{ours}:{r[theirs]}"] = keep
+    _animeapi = index
+
+
 def refresh_mappings():
-    """Fetches the mappings now and once a day (AniBridge updates them daily). Until the first fetch, and if one
-    fails, there's no anime fallback."""
-    while MAPPINGS_URL:
-        try:
-            with urllib.request.urlopen(MAPPINGS_URL, timeout=300) as res:
-                load_mappings(res.read())
-            print(f"anime mappings: {len(_mappings)} entries", flush=True)
-        except (OSError, ValueError) as e:
-            print(f"anime mappings: can't fetch them ({e}); trying again in a day", flush=True)
+    """Fetches AniBridge's mappings and animeApi now and once a day. Until the first fetch, and if one fails, that
+    one isn't used."""
+    while MAPPINGS_URL or ANIMEAPI_URL:
+        for url, load, what in ((MAPPINGS_URL, load_mappings, "AniBridge mappings"), (ANIMEAPI_URL, load_animeapi, "animeApi")):
+            if not url:
+                continue
+            try:
+                with urllib.request.urlopen(url, timeout=300) as res:
+                    load(res.read())
+                print(f"{what}: {len(_mappings if load is load_mappings else _animeapi)} entries", flush=True)
+            except (OSError, ValueError) as e:
+                print(f"{what}: can't fetch them ({e}); trying again in a day", flush=True)
         time.sleep(24 * 3600)
+
+
+def from_anime_sites(media, ids):
+    """(TMDB id, the ids with any AniDB, AniList and MyAnimeList ids animeApi adds) for a title known by AniList,
+    MyAnimeList, Kitsu or SIMKL ids; TMDB id None if neither AniBridge nor animeApi knows it."""
+    ids = dict(ids or {})
+    want = "tmdb_movie" if media == "movie" else "tmdb_show"
+    found = None
+    for site in ANIME_SITES:  # AniBridge's mappings first: it checks them by hand
+        if site in ("anilist", "mal") and str(ids.get(site, "")).isdigit():
+            found = next((int(t.split(":")[1]) for t in _mappings.get(f"{site}:{ids[site]}", {}) if t.startswith(want + ":")), None)
+            if found:
+                break
+    for site in ANIME_SITES:
+        r = _animeapi.get(f"{site}:{ids.get(site)}")
+        if r:
+            ids.update({k: str(r[k]) for k in ("anidb", "anilist", "mal") if isinstance(r.get(k), int) and k not in ids})
+            if not found and isinstance(r.get("tmdb"), int) and r.get("type") == media:
+                found = r["tmdb"]
+    return found, ids
 
 
 def _span(r):
@@ -405,8 +452,9 @@ def descriptors(media, ids, season, numbering):
     i = {k: str(v) for k, v in (ids or {}).items() if str(v).isdigit()}
     if media == "movie":
         return [f"anidb:{i['anidb']}:R"] if "anidb" in i else []
-    if numbering == "anidb":
-        return [f"anidb:{i['anidb']}:{'S' if season == 0 else 'R'}"] if "anidb" in i else []
+    if numbering == "anidb":  # numbered per entry, every season from 1: AniDB's, AniList's or MyAnimeList's entry
+        entries = [f"anidb:{i['anidb']}:{'S' if season == 0 else 'R'}"] if "anidb" in i else []
+        return entries + ([f"{site}:{i[site]}" for site in ("anilist", "mal") if site in i] if season else [])
     by = {"tvdb": f"tvdb_show:{i.get('tvdb')}:s{season}", "tmdb": f"tmdb_show:{i.get('tmdb')}:s{season}"}
     order = {"tmdb": ["tmdb"], "tvdb-default": ["tvdb"], None: ["tvdb", "tmdb"]}.get(numbering, [])
     return [by[p] for p in order if p in i]
@@ -540,15 +588,17 @@ class Handler(BaseHTTPRequestHandler):
                 assert year is None or type(year) is int and 1870 <= year <= 2100
                 assert span is None or type(span) is int and 0 <= span <= 50
                 assert numbering is None or numbering in NUMBERINGS
-                assert ids is None or isinstance(ids, dict) and all(k in ("tmdb", "tvdb", "anidb") and re.fullmatch(r"\d{1,9}", str(v)) for k, v in ids.items())
+                assert ids is None or isinstance(ids, dict) and all(k in ("tmdb", "tvdb", "anidb", *ANIME_SITES) and re.fullmatch(r"\d{1,9}", str(v))
+                                                                    for k, v in ids.items())
             except (AssertionError, TypeError, ValueError):
                 raise Fail(400, "invalid_request", "aired: a date like 2012-04-15; episode_title, name: text; year: like 2011; span: 0 to 50; "
-                           "numbering: " + ", ".join(NUMBERINGS) + "; ids: {tmdb, tvdb, anidb: digits}")
+                           "numbering: " + ", ".join(NUMBERINGS) + "; ids: {tmdb, tvdb, anidb, anilist, mal, kitsu, simkl: digits}")
             with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:  # shortcut: a connection per play; add a pool if one server takes many bots
                 user_id = user_for(conn, auth[1])
                 conn.commit()
-                if ref == "search":
-                    ref = identify(media, name or "", year, aired, auth[1])
+                if ref == "search":  # no TMDB, IMDb, TheTVDB or AniDB id: anime sites' ids, else the title
+                    tmdb_id, ids = from_anime_sites(media, ids)
+                    ref = str(tmdb_id) if tmdb_id else identify(media, name or "", year, aired, auth[1])
                 try:
                     d = title(media, ref, auth[1])
                 except Fail as f:  # an anime MetaDB doesn't link to that AniDB id: AniBridge may know its TMDB id

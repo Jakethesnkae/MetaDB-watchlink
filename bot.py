@@ -162,6 +162,15 @@ def pinned(play):
     return next((m["id"] for m in load_matches() if m["media"] == play["media"] and plain(m["name"]) == key), None) if key else None
 
 
+# Anime sites' ids as Emby's, Jellyfin's and Silo's anime plugins name them -> as the Watchlink server does.
+ANIME_SITE_KEYS = {"anilist": "anilist", "mal": "mal", "myanimelist": "mal", "kitsu": "kitsu", "simkl": "simkl"}
+
+
+def anime_ids(ids):
+    """AniList, MyAnimeList, Kitsu and SIMKL ids among a media server's ids. The server finds the title from them."""
+    return {ANIME_SITE_KEYS[k.lower()]: str(v).strip() for k, v in ids.items() if k.lower() in ANIME_SITE_KEYS and str(v).strip().isdigit()}
+
+
 def metadb_ref(ids):
     """The id to look a title up by on MetaDB: TMDB's first, then IMDb, TheTVDB, AniDB (Jellyfin's AniDB plugin).
     "search" (by name and year) if none."""
@@ -279,9 +288,9 @@ def jellyfin_plays(src, since, undated):
                 s, e = it["ParentIndexNumber"], it["IndexNumber"]
                 span = max(0, (it.get("IndexNumberEnd") or e) - e)  # one file with several episodes (S01E01-E02): all of them count
                 show = series_ids(it["SeriesId"])
-                show_ids = {k.lower() for k in (show.get("ProviderIds") or {})}
-                only_anidb = "anidb" in show_ids and not show_ids & {"tvdb", "tmdb"}  # AniDB plugin as the only source: its numbering
-                numbering = "anidb" if only_anidb else NUMBERINGS.get(src.get("numbering"))
+                show_ids = set(anime_ids(show.get("ProviderIds") or {})) | {k.lower() for k in (show.get("ProviderIds") or {})}
+                per_entry = show_ids & {"anidb", *ANIME_SITE_KEYS.values()} and not show_ids & {"tvdb", "tmdb"}
+                numbering = "anidb" if per_entry else NUMBERINGS.get(src.get("numbering"))  # anime sites number each season from 1
                 to.append({"media": "tv", "ids": show.get("ProviderIds") or {}, "name": show.get("Name") or it.get("SeriesName"),
                            "year": show.get("ProductionYear"), "season": s, "episode": e, "span": span, "numbering": numbering,
                            "aired": (it.get("PremiereDate") or "")[:10] or None, "episode_title": it.get("Name"), "at": at,
@@ -306,8 +315,8 @@ def send(watchlink, key, play, dry_run):
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
     if play.get("numbering"):
         body["numbering"] = play["numbering"]
-    ids = {k.lower(): str(v).strip() for k, v in play["ids"].items() if v}
-    body["ids"] = {k: ids[k] for k in ("tmdb", "tvdb", "anidb") if ids.get(k, "").isdigit() and len(ids[k]) <= 9}  # for the anime fallback
+    ids = {**{k.lower(): str(v).strip() for k, v in play["ids"].items() if v}, **anime_ids(play["ids"])}
+    body["ids"] = {k: ids[k] for k in ("tmdb", "tvdb", "anidb", *ANIME_SITE_KEYS.values()) if ids.get(k, "").isdigit() and len(ids[k]) <= 9}
     if play.get("name"):
         body["name"] = play["name"]
     year = str(play.get("year") or "")

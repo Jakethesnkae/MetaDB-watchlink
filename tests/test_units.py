@@ -119,12 +119,37 @@ class Units(unittest.TestCase):
             "anilist:20": {"tmdb_show:46260:s1": {"1-52": "1-52"}},
             "anidb:8:R": {"mal:3": {}},
         }).encode())
-        self.assertEqual(set(server._mappings), {"anidb:5:R", "anidb:5:S", "anidb:7:R", "tvdb_show:81189:s3"}, "only what's used is kept")
+        self.assertEqual(set(server._mappings), {"anidb:5:R", "anidb:5:S", "anidb:7:R", "tvdb_show:81189:s3", "anilist:20"}, "only what's used is kept")
         self.assertEqual(server.map_numbering("tv", ["tvdb_show:1:s1", "anidb:5:R"], 3), (1399, 2, 3), "the first known numbering wins")
         self.assertEqual(server.map_numbering("tv", ["anidb:5:S"], 1)[0], "skip")
         self.assertIsNone(server.map_numbering("tv", ["anidb:5:R"], 11), "outside the mapped range")
         self.assertEqual(server.map_numbering("movie", ["anidb:7:R"], 0), (550, 0, 0))
         self.assertIsNone(server.map_numbering("tv", ["anidb:7:R"], 1), "a movie mapping isn't a show's")
+
+    def test_anime_sites(self):
+        server.load_mappings(json.dumps({"anilist:16498": {"tmdb_show:1429:s1": {"1-25": "1-25"}}}).encode())
+        server.load_animeapi(json.dumps([  # animeApi's records (a dict of them works too)
+            {"title": "Attack on Titan Season 2", "kitsu": 8671, "simkl": 609340, "myanimelist": 25777, "anilist": 20958, "anidb": 10944,
+             "themoviedb": 1429, "themoviedb_type": "tv"},
+            {"title": "A movie", "kitsu": 1, "themoviedb": 550, "themoviedb_type": "movie"},
+            {"title": "Unknown on TMDB", "simkl": 5, "themoviedb": None},
+            "not a record",
+        ]).encode())
+        self.assertEqual(server.from_anime_sites("tv", {"anilist": "16498"})[0], 1429, "AniBridge's mappings first")
+        tmdb_id, ids = server.from_anime_sites("tv", {"kitsu": "8671"})
+        self.assertEqual((tmdb_id, ids), (1429, {"kitsu": "8671", "anidb": "10944", "anilist": "20958", "mal": "25777"}),
+                         "animeApi: the TMDB show, and the AniDB, AniList and MyAnimeList ids for placing episodes")
+        self.assertEqual(server.from_anime_sites("tv", {"simkl": "609340"})[0], 1429)
+        self.assertIsNone(server.from_anime_sites("tv", {"kitsu": "1"})[0], "a movie's ids don't make a show")
+        self.assertEqual(server.from_anime_sites("movie", {"kitsu": "1"})[0], 550)
+        self.assertIsNone(server.from_anime_sites("tv", {"simkl": "5"})[0], "no TMDB id: found by title instead")
+        self.assertEqual(server.descriptors("tv", {"anidb": "10944", "anilist": "20958", "mal": "25777"}, 1, "anidb"),
+                         ["anidb:10944:R", "anilist:20958", "mal:25777"])
+        self.assertEqual(server.descriptors("tv", {"anilist": "20958"}, 0, "anidb"), [], "AniList lists specials as their own entries")
+
+    def test_anime_ids(self):
+        self.assertEqual(bot.anime_ids({"AniList": "20958", "MyAnimeList": "25777", "Kitsu": "8671", "Simkl": "x", "Tvdb": "1"}),
+                         {"anilist": "20958", "mal": "25777", "kitsu": "8671"})
 
     def test_descriptors(self):
         ids = {"tmdb": "1399", "tvdb": "121361", "anidb": "5"}
