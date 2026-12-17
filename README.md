@@ -19,7 +19,7 @@ Plex / Emby / Jellyfin / Silo  ──>  Watchlink bot  ──>  Watchlink server
 ```
 
 - **The bot** runs next to your media servers. It reads their watch history, matches each title by the TMDB, IMDb or TheTVDB ID from the server's own metadata, or else by title and year, and sends each play with your MetaDB API key.
-- **The server** runs on the MetaDB server. MetaDB's public API can't log plays yet, so the server does it: it checks the API key against MetaDB's own key table, looks the title up through MetaDB's API, and logs the play in MetaDB's watch tracking tables, the same way the site's "episodes watched" does. It changes nothing in MetaDB's code.
+- **The server** runs on the MetaDB server and is written in Go, like MetaDB's own backend (`server/`). MetaDB's public API can't log plays yet, so the server does it: it checks the API key against MetaDB's own key table, looks the title up through MetaDB's API, and logs the play in MetaDB's watch tracking tables, the same way the site's "episodes watched" does. It changes nothing in MetaDB's code.
 
 How a play counts on MetaDB:
 
@@ -163,7 +163,7 @@ It joins MetaDB's Docker network, reaches the database as `db` and the API as `a
 - **Cloudflare Tunnel:** create a tunnel whose public hostname is `watchlink.metadb.net` → `http://watchlink-server:8090`, then add `COMPOSE_PROFILES=tunnel` and `WATCHLINK_TUNNEL_TOKEN=…` and run the command above again.
 - **Your own reverse proxy:** send `watchlink.metadb.net` to `127.0.0.1:8090` (or set `WATCHLINK_BIND` to listen elsewhere).
 
-The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `library_entry` and `watch_event` tables (MetaDB's `web/db/auth.sql` and migrations 0002 and 0013). If MetaDB ever changes those, update this too. `/health` fails if the tracking tables are missing.
+The server reads and writes MetaDB's `apikey`, `user`, `entity`, `watchlist`, `library_entry` and `watch_event` tables (MetaDB's `web/db/auth.sql` and migrations 0002 and 0013). If MetaDB ever changes those, update this too. `/health` fails if the tracking tables are missing; it also says how many AniBridge and animeApi entries are loaded.
 
 ### Server API
 
@@ -183,12 +183,13 @@ MIT. See [LICENSE](LICENSE).
 ## Tests
 
 ```bash
+(cd server && go test ./...)                                # the server's tests (Go)
 pip install "psycopg[binary]==3.2.13"
-python -m unittest discover -s tests                       # unit tests
+python -m unittest discover -s tests                        # the bot's and web UI's tests
 TEST_DATABASE_URL=postgresql://… python -m unittest discover -s tests   # plus end to end, on an empty database
 ```
 
-The end-to-end test runs the bot against fake Plex and Jellyfin servers, through the server, into Postgres with MetaDB's tables, with a fake MetaDB API. CI runs both and publishes `ghcr.io/jakethesnkae/metadb-watchlink:latest` from `main`.
+The end-to-end test builds the Go server (or uses `WATCHLINK_SERVER_BIN`) and runs the bot against fake Plex and Jellyfin servers, through it, into Postgres with MetaDB's tables, with a fake MetaDB API and fake mapping files. CI runs both and publishes `ghcr.io/jakethesnkae/metadb-watchlink:latest` from `main`.
 
 ## Not yet
 

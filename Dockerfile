@@ -1,8 +1,15 @@
-# One image for both parts: the bot (default) and the server (entrypoint python -u server.py).
+# One image for both parts: the bot (default; Python) and the Watchlink server (/app/watchlink-server; Go).
+FROM golang:1.24 AS server
+WORKDIR /src
+COPY server/go.mod server/go.sum ./
+RUN go mod download
+COPY server/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /watchlink-server .
+
 FROM python:3.13-slim
-RUN pip install --no-cache-dir "psycopg[binary]==3.2.13"
 WORKDIR /app
-COPY bot.py server.py ui.py ui.html config.example.toml ./
+COPY bot.py ui.py ui.html config.example.toml ./
+COPY --from=server /watchlink-server /app/watchlink-server
 RUN mkdir /config && chown 65534:65534 /config
 # The bot starts as root only to give /config to PUID:PGID, then runs as them (Unraid: 99:100). Started as
 # another user (compose's `user:`), it just runs as that user.

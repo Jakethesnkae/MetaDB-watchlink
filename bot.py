@@ -254,12 +254,14 @@ def plex_plays(src, since, undated):
 def jellyfin_plays(src, since, undated):
     url, key = src["url"].rstrip("/"), src["api_key"]
     headers = {"X-Emby-Token": key, "Authorization": f'MediaBrowser Token="{key}"'}
-    users = get_json(f"{url}/Users", headers)
-    wanted = str(src.get("user", "")).casefold()
-    match = [u for u in users if u.get("Name", "").casefold() == wanted] or (users if not wanted and len(users) == 1 else [])
-    if not match:
-        raise ValueError(f"no user {src.get('user')!r} on {url}; its users: {', '.join(u.get('Name', '?') for u in users)}")
-    uid = match[0]["Id"]
+    uid = src.get("user_id")  # linked in the web UI's Setup: the user's own token, which can't list the other users
+    if not uid:
+        users = get_json(f"{url}/Users", headers)
+        wanted = str(src.get("user", "")).casefold()
+        match = [u for u in users if u.get("Name", "").casefold() == wanted] or (users if not wanted and len(users) == 1 else [])
+        if not match:
+            raise ValueError(f"no user {src.get('user')!r} on {url}; its users: {', '.join(u.get('Name', '?') for u in users)}")
+        uid = match[0]["Id"]
     series = {}
 
     def series_ids(sid):

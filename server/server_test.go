@@ -1,0 +1,241 @@
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func eq(t *testing.T, got, want any, why string) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: got %v, want %v", why, got, want)
+	}
+}
+
+func ip(i int) *int { return &i }
+
+func got() *Title { // Game of Thrones, as far as it matters here
+	t := &Title{TmdbID: 1399, NumberOfEpisodes: 20, EpisodeRunTime: []int{57}}
+	for _, s := range [][2]int{{0, 5}, {1, 10}, {2, 10}} {
+		t.Seasons = append(t.Seasons, struct {
+			SeasonNumber *int `json:"season_number"`
+			EpisodeCount int  `json:"episode_count"`
+		}{ip(s[0]), s[1]})
+	}
+	return t
+}
+
+func TestEpisodeNumber(t *testing.T) {
+	eq(t, episodeNumber(got(), 1, 1), 1, "first")
+	eq(t, episodeNumber(got(), 2, 3), 13, "10 + 3")
+	eq(t, episodeNumber(got(), 0, 2), 0, "specials aren't counted")
+}
+
+func TestFacts(t *testing.T) {
+	n := func(s, e, span int) int { n, _, _ := facts("tv", got(), s, e, span); return n }
+	eq(t, n(2, 10, 0), 20, "the last")
+	eq(t, n(3, 1, 0), 0, "a season TMDB doesn't have: not counted, not completed")
+	eq(t, n(2, 11, 0), 0, "past the season's end")
+	eq(t, n(1, 15, 0), 15, "season 1 past its end: numbered from the start")
+	eq(t, n(1, 21, 0), 0, "but not past the show's end")
+	eq(t, n(2, 5, 1), 16, "S02E05-E06 in one file")
+	eq(t, n(2, 10, 3), 20, "a span past the end stops at the end")
+	eq(t, n(0, 1, 0), 0, "specials")
+	_, total, minutes := facts("tv", got(), 1, 1, 0)
+	eq(t, [2]int{total, minutes}, [2]int{20, 57}, "total and minutes")
+	mn, mt, mm := facts("movie", &Title{Runtime: 139}, 0, 0, 0)
+	eq(t, [3]int{mn, mt, mm}, [3]int{1, 1, 139}, "a movie")
+}
+
+func body(s string) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	json.Unmarshal([]byte(s), &m)
+	return m
+}
+
+func TestReadPlay(t *testing.T) {
+	p, err := readPlay("tv", body(`{"season": 2, "episode": 5, "watched_at": "2025-01-02T20:00:00Z", "ids": {"tmdb": 1399, "kitsu": "7442"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, [2]int{p.season, p.episode}, [2]int{2, 5}, "numbers")
+	eq(t, p.at.Equal(time.Date(2025, 1, 2, 20, 0, 0, 0, time.UTC)), true, "watched_at")
+	eq(t, p.ids, map[string]string{"tmdb": "1399", "kitsu": "7442"}, "ids as numbers or text")
+	for _, bad := range []string{`{"season": 1}`, `{"season": 1, "episode": 1.5}`, `{"season": true, "episode": 1}`,
+		`{"season": 1, "episode": 1, "watched_at": "yesterday"}`, `{"season": 1, "episode": 1, "watched_at": "2025-01-02T20:00:00"}`,
+		`{"season": 1, "episode": 1, "aired": "2025-13-45"}`, `{"season": 1, "episode": 1, "numbering": "hama"}`,
+		`{"season": 1, "episode": 1, "ids": {"anidb": "abc"}}`, `{"season": 1, "episode": 1, "ids": {"plex": "1"}}`,
+		`{"season": 1, "episode": 1, "year": 3000}`, `{"season": 1, "episode": 1, "span": 51}`} {
+		if _, err := readPlay("tv", body(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	future, _ := readPlay("movie", body(`{"watched_at": "2999-01-01T00:00:00Z"}`))
+	eq(t, future.at.After(time.Now()), false, "a clock running fast counts as now")
+}
+
+func TestKeyHash(t *testing.T) { // the value MetaDB's own Go code (internal/core/auth.go hashKey) gives
+	eq(t, keyHash("mdb_test"), "mXJIBxOaARRWthwd151BY-sb39l3rgdXxaA7yUETHts", "hash")
+}
+
+func TestIsAnime(t *testing.T) {
+	anim := []struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}{{16, "Animation"}}
+	drama := []struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}{{18, "Drama"}}
+	eq(t, isAnime(&Title{Genres: anim, OriginalLanguage: "ja"}), true, "Japanese animation")
+	eq(t, isAnime(&Title{Genres: anim, OriginalLanguage: "en", OriginCountry: []string{"JP"}}), true, "made in Japan")
+	eq(t, isAnime(&Title{Genres: anim, OriginalLanguage: "en", OriginCountry: []string{"US"}}), false, "Western animation")
+	eq(t, isAnime(&Title{Genres: drama, OriginalLanguage: "ja"}), false, "Japanese live action")
+}
+
+func TestMatchAired(t *testing.T) {
+	eps := []Episode{{"2011-04-17", 1, 1, "Winter Is Coming"}, {"2011-04-24", 1, 2, "The Kingsroad"},
+		{"2012-04-01", 2, 1, "The North Remembers"}, {"2012-04-01", 2, 2, "The Night Lands"},
+		{"2012-04-08", 2, 3, "What Is Dead May Never Die"}, {"", 2, 4, "No date yet"}, {"2011-04-24", 0, 1, "Inside the Episode"}}
+	sortEpisodes(eps)
+	m := func(aired, name string, s, e int) [3]any {
+		a, b, ok := matchAired(eps, aired, name, s, e)
+		return [3]any{a, b, ok}
+	}
+	eq(t, m("2012-04-08", "", 1, 3), [3]any{2, 3, true}, "AniDB-style S01E03 of the second entry")
+	eq(t, m("2012-04-09", "", 1, 3), [3]any{2, 3, true}, "a day off (time zones)")
+	eq(t, m("2011-04-24", "", 5, 5), [3]any{1, 2, true}, "a regular episode beats a special on the same day")
+	eq(t, m("2012-04-01", "the night lands!", 9, 9), [3]any{2, 2, true}, "same day: the title decides")
+	eq(t, m("2012-04-01", "", 2, 2), [3]any{2, 2, true}, "same day, no title: the same numbers")
+	eq(t, m("2012-04-01", "", 7, 7), [3]any{2, 1, true}, "else the first that day")
+	eq(t, m("2015-01-01", "", 1, 1)[2], false, "nothing aired then")
+}
+
+func group(name string, eps ...[2]*int) OrderGroup {
+	g := OrderGroup{Name: name}
+	for _, e := range eps {
+		g.Episodes = append(g.Episodes, struct {
+			Season  *int `json:"season"`
+			Episode *int `json:"episode"`
+		}{e[0], e[1]})
+	}
+	return g
+}
+
+func TestOrderMap(t *testing.T) {
+	e := func(s, n int) [2]*int { return [2]*int{ip(s), ip(n)} }
+	groups := []OrderGroup{group("Specials", e(0, 1)), group("Season 1", e(1, 1), e(1, 2)),
+		group("Season 2", [2]*int{nil, nil}, e(2, 1)), group("Story arcs", e(1, 1))}
+	eq(t, orderMap(groups, false), map[[2]int][2]int{{0, 1}: {0, 1}, {1, 1}: {1, 1}, {1, 2}: {1, 2}, {2, 2}: {2, 1}},
+		"unmatched episodes keep their place but aren't mapped; groups that aren't seasons are left out")
+	eq(t, orderMap(groups[1:3], true), map[[2]int][2]int{{1, 1}: {1, 1}, {1, 2}: {1, 2}, {1, 4}: {2, 1}}, "absolute: one long season 1")
+}
+
+func TestTmdbEpisodeOrder(t *testing.T) {
+	show := &Title{TmdbID: 777001}
+	orders.put(orderKey{777001, "tvdb-default"}, map[[2]int][2]int{{3, 1}: {2, 6}})
+	seasonsCache.put(777001, []Episode{{"2012-05-13", 2, 7, ""}})
+	te := func(s, e int, aired, numbering string) [3]any {
+		a, b, ok, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [3]any{a, b, ok}
+	}
+	eq(t, te(3, 1, "2012-05-13", "tvdb-default"), [3]any{2, 6, true}, "TheTVDB numbering: its order first")
+	eq(t, te(3, 1, "2012-05-13", ""), [3]any{2, 7, true}, "unknown numbering: the air date first")
+	eq(t, te(3, 1, "", ""), [3]any{2, 6, true}, "no air date: TheTVDB's aired order")
+	eq(t, te(3, 1, "", "tmdb")[2], false, "numbered by TMDB: kept as sent")
+	eq(t, te(2, 7, "2012-05-13", "tvdb-default"), [3]any{2, 7, true}, "not in the order: the air date")
+	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
+}
+
+func TestTargetEpisode(t *testing.T) { // the README examples of github.com/anibridge/anibridge-mappings
+	eq(t, targetEpisode("1-12", 4), 5, "plain")
+	eq(t, targetEpisode("13-", 0), 13, "open")
+	eq(t, targetEpisode("1-6,8-13", 6), 8, "skips 7")
+	eq(t, targetEpisode("14-|2", 0), 15, "two target episodes each: through the second")
+	eq(t, targetEpisode("1-|-2", 3), 2, "two source episodes make one")
+	eq(t, targetEpisode("1-3", 5), 0, "past the end")
+}
+
+func useMappings(t *testing.T, s string) {
+	t.Helper()
+	m, err := loadMappings(strings.NewReader(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings.Store(&m)
+}
+
+func TestAniBridgeMappings(t *testing.T) {
+	useMappings(t, `{"$meta": {"version": "3.0.3"},
+		"anidb:5:R": {"tmdb_show:1399:s2": {"1-10": "1-10"}, "mal:9": {"1-10": "1-10"}},
+		"anidb:5:S": {"tmdb_show:1399:s0": {"1": null}},
+		"anidb:7:R": {"tmdb_movie:550": {"1": "1"}},
+		"tvdb_show:81189:s3": {"tmdb_show:1396:s3": {"1-13": "1-13"}},
+		"anilist:20": {"tmdb_show:46260:s1": {"1-52": "1-52"}},
+		"kitsu:1": {"tmdb_show:1:s1": {"1": "1"}},
+		"anidb:8:R": {"mal:3": {}}}`)
+	var kept []string
+	for k := range *mappings.Load() {
+		kept = append(kept, k)
+	}
+	eq(t, len(kept), 5, "only what's used is kept: "+strings.Join(kept, ", "))
+	eq(t, len((*mappings.Load())["anidb:5:R"]), 1, "only TMDB targets")
+	eq(t, *mapNumbering("tv", []string{"tvdb_show:1:s1", "anidb:5:R"}, 3), Mapped{TmdbID: 1399, Season: 2, Episode: 3}, "the first known numbering wins")
+	eq(t, mapNumbering("tv", []string{"anidb:5:S"}, 1).Skip, true, "no TMDB counterpart")
+	eq(t, mapNumbering("tv", []string{"anidb:5:R"}, 11) == nil, true, "outside the mapped range")
+	eq(t, *mapNumbering("movie", []string{"anidb:7:R"}, 0), Mapped{TmdbID: 550}, "a movie")
+	eq(t, mapNumbering("tv", []string{"anidb:7:R"}, 1) == nil, true, "a movie mapping isn't a show's")
+}
+
+func TestDescriptors(t *testing.T) {
+	ids := map[string]string{"tmdb": "1399", "tvdb": "121361", "anidb": "5"}
+	eq(t, descriptors("tv", ids, 2, ""), []string{"tvdb_show:121361:s2", "tmdb_show:1399:s2"}, "unknown numbering")
+	eq(t, descriptors("tv", ids, 2, "tmdb"), []string{"tmdb_show:1399:s2"}, "TMDB")
+	eq(t, descriptors("tv", ids, 0, "anidb"), []string{"anidb:5:S"}, "AniDB specials")
+	eq(t, descriptors("tv", ids, 2, "tvdb-absolute") == nil, true, "AniBridge has TheTVDB's aired seasons only")
+	eq(t, descriptors("movie", ids, 0, ""), []string{"anidb:5:R"}, "movie")
+	eq(t, descriptors("tv", nil, 1, "") == nil, true, "no ids")
+	eq(t, descriptors("tv", map[string]string{"anidb": "10944", "anilist": "20958", "mal": "25777"}, 1, "anidb"),
+		[]string{"anidb:10944:R", "anilist:20958", "mal:25777"}, "per-entry numbering")
+	eq(t, descriptors("tv", map[string]string{"anilist": "20958"}, 0, "anidb") == nil, true, "AniList lists specials as their own entries")
+}
+
+func TestAnimeSites(t *testing.T) {
+	useMappings(t, `{"anilist:16498": {"tmdb_show:1429:s1": {"1-25": "1-25"}}}`)
+	idx, err := loadAnimeAPI([]byte(`[
+		{"title": "Attack on Titan Season 2", "kitsu": 8671, "simkl": 609340, "myanimelist": 25777, "anilist": 20958, "anidb": 10944,
+		 "themoviedb": 1429, "themoviedb_type": "tv"},
+		{"title": "A movie", "kitsu": 1, "themoviedb": 550, "themoviedb_type": "movie"},
+		{"title": "Unknown on TMDB", "simkl": 5, "themoviedb": null},
+		"not a record"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	animeAPI.Store(&idx)
+	id, _ := fromAnimeSites("tv", map[string]string{"anilist": "16498"})
+	eq(t, id, 1429, "AniBridge's mappings first")
+	id, ids := fromAnimeSites("tv", map[string]string{"kitsu": "8671"})
+	eq(t, id, 1429, "animeApi")
+	eq(t, ids, map[string]string{"kitsu": "8671", "anidb": "10944", "anilist": "20958", "mal": "25777"}, "the ids animeApi adds")
+	id, _ = fromAnimeSites("tv", map[string]string{"simkl": "609340"})
+	eq(t, id, 1429, "SIMKL")
+	id, _ = fromAnimeSites("tv", map[string]string{"kitsu": "1"})
+	eq(t, id, 0, "a movie's ids don't make a show")
+	id, _ = fromAnimeSites("movie", map[string]string{"kitsu": "1"})
+	eq(t, id, 550, "a movie")
+	id, _ = fromAnimeSites("tv", map[string]string{"simkl": "5"})
+	eq(t, id, 0, "no TMDB id: found by title instead")
+	obj, err := loadAnimeAPI([]byte(`{"a": {"kitsu": 2, "themoviedb": 9, "themoviedb_type": "tv"}}`))
+	eq(t, err == nil && obj["kitsu:2"].tmdb == 9, true, "an object of records works too")
+}
+
+func TestDSN(t *testing.T) {
+	eq(t, dsn("postgres://metadb:pw@db:5432/metadb"), "postgres://metadb:pw@db:5432/metadb?sslmode=disable", "no TLS on Docker's network")
+	eq(t, dsn("postgres://u@h/d?sslmode=require"), "postgres://u@h/d?sslmode=require", "said: kept")
+}

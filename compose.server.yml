@@ -10,7 +10,7 @@ services:
   watchlink-server:
     image: ghcr.io/jakethesnkae/metadb-watchlink:latest
     build: .
-    entrypoint: ["python", "-u", "server.py"]
+    entrypoint: ["/app/watchlink-server"]
     user: "65534:65534" # it writes nothing locally
     restart: unless-stopped
     environment:

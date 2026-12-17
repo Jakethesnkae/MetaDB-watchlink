@@ -1,8 +1,16 @@
-"""The bot against fake Plex and Jellyfin servers, through the Watchlink server, into a real Postgres with MetaDB's
-tables, with a fake MetaDB API. Needs TEST_DATABASE_URL (an empty database; skipped without it)."""
+"""The bot against fake Plex and Jellyfin servers, through the Watchlink server (the Go program in server/), into a real
+Postgres with MetaDB's tables, with a fake MetaDB API and fake mapping files. Needs TEST_DATABASE_URL (an empty
+database), and Go or WATCHLINK_SERVER_BIN (a built server); skipped without them."""
 
+import base64
+import hashlib
 import json
 import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.request
 from datetime import date, timedelta
 import sys
 import tempfile
@@ -15,9 +23,30 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
-import server  # noqa: E402
 
 DB = os.environ.get("TEST_DATABASE_URL")
+SERVER_DIR = Path(__file__).resolve().parent.parent / "server"
+
+
+def key_hash(key):  # how MetaDB stores API keys
+    return base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()).rstrip(b"=").decode()
+
+
+def server_binary():
+    """The Go server: WATCHLINK_SERVER_BIN, else built from server/ now. None if neither is possible."""
+    if os.environ.get("WATCHLINK_SERVER_BIN"):
+        return os.environ["WATCHLINK_SERVER_BIN"]
+    if not shutil.which("go"):
+        return None
+    out = os.path.join(tempfile.mkdtemp(), "watchlink-server")
+    subprocess.run(["go", "build", "-o", out, "."], cwd=SERVER_DIR, check=True)
+    return out
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 KEY = "mdb_" + "a" * 64
 
 # The parts of MetaDB's schema the server touches (web/db/auth.sql and migrations 0002, 0013), as MetaDB creates them.
@@ -109,6 +138,10 @@ class Fakes(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = u.path
+        if p == "/mappings.json":
+            return self.json(200, MAPPINGS)
+        if p == "/animeapi.json":
+            return self.json(200, ANIMEAPI)
         if p.startswith("/api/v1/"):  # MetaDB
             if self.headers.get("Authorization") != f"Bearer {KEY}":
                 return self.json(401, {"error": {"code": "invalid_api_key", "message": "nope"}})
@@ -188,23 +221,39 @@ class EndToEnd(unittest.TestCase):
             c.execute("""INSERT INTO "user" (id, name, email, "emailVerified", username) VALUES ('u-jake', 'Jake', 'jake@example.com', true, 'jake')
                          ON CONFLICT DO NOTHING""")
             c.execute("""INSERT INTO apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt")
-                         VALUES ('k1', 'default', 'u-jake', %s, true, now(), now()) ON CONFLICT DO NOTHING""", (server.key_hash(KEY),))
+                         VALUES ('k1', 'default', 'u-jake', %s, true, now(), now()) ON CONFLICT DO NOTHING""", (key_hash(KEY),))
             c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (300, 'tv', 1429), (1042, 'movie', 550) ON CONFLICT DO NOTHING")
             c.execute("INSERT INTO watchlist (user_id, entity_id) VALUES ('u-jake', 87) ON CONFLICT DO NOTHING")
         cls.fakes, cls.fakes_httpd = serve(Fakes)
-        server.DATABASE_URL, server.METADB_API_URL = DB, cls.fakes
-        cls.watchlink, cls.watchlink_httpd = serve(server.Handler)
-        server.Handler.log_message = lambda *a: None
-        server.load_mappings(json.dumps(MAPPINGS).encode())
-        server.load_animeapi(json.dumps(ANIMEAPI).encode())
+        binary = server_binary()
+        if not binary:
+            raise unittest.SkipTest("needs Go, or WATCHLINK_SERVER_BIN")
+        port = free_port()
+        cls.server = subprocess.Popen([binary], env={**os.environ, "DATABASE_URL": DB, "METADB_API_URL": cls.fakes, "PORT": str(port),
+                                                      "MAPPINGS_URL": f"{cls.fakes}/mappings.json", "ANIMEAPI_URL": f"{cls.fakes}/animeapi.json"},
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        cls.watchlink = f"http://127.0.0.1:{port}"
+        for _ in range(100):  # up, with both mapping files loaded
+            try:
+                with urllib.request.urlopen(f"{cls.watchlink}/health", timeout=2) as res:
+                    health = json.load(res)
+                if health["anibridge_mappings"] and health["animeapi"]:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.1)
+        else:
+            cls.server.kill()
+            raise RuntimeError("the Watchlink server didn't start: " + cls.server.communicate()[0])
         cls.tmp = tempfile.mkdtemp()
         bot.STATE = os.path.join(cls.tmp, "state.json")
 
     @classmethod
     def tearDownClass(cls):
-        for httpd in (cls.fakes_httpd, cls.watchlink_httpd):
-            httpd.shutdown()
-            httpd.server_close()
+        cls.server.terminate()
+        cls.server.wait(timeout=10)
+        cls.fakes_httpd.shutdown()
+        cls.fakes_httpd.server_close()
 
     def cfg(self, key=KEY):
         return {"watchlink_url": self.watchlink, "profiles": [{"name": "jake", "metadb_api_key": key, "import": "all", "sources": [
