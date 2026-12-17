@@ -39,6 +39,56 @@ import = "all"
 #  numbering = "tvdb"        # how your files number episodes: "tvdb" (Sonarr), "tvdb-dvd", "tvdb-absolute", "tmdb" or "anidb".
 #                             # Leave it out if unsure: air dates still match. (Plex says this itself.)
 
+# Players, monitors and trackers: history, and where the service has them, ratings and watchlist. Remove the # in
+# front of the ones you use. Sign-ins that need a browser: docker exec -it metadb-watchlink python bot.py connect simkl
+# (or tmdb, or stremio) prints the lines to paste here. Trakt isn't here: MetaDB connects to it itself (Settings).
+#  [[profiles.sources]]
+#  type = "tautulli"          # Plex history, kept by Tautulli
+#  url = "http://192.168.1.10:8181"
+#  api_key = ""               # Tautulli → Settings → Web Interface → API key
+#  user = "jake"              # your Plex user name (leave out for everyone's plays)
+#  [[profiles.sources]]
+#  type = "tracearr"          # Plex, Jellyfin and Emby history, kept by Tracearr
+#  url = "http://192.168.1.10:3000"
+#  api_key = ""               # Tracearr → Settings → API (trr_pub_…)
+#  user = "jake"              # your user name in Tracearr
+#  [[profiles.sources]]
+#  type = "kodi"              # history and your ratings; Kodi: Settings → Services → Control → allow HTTP control
+#  url = "http://192.168.1.20:8080"
+#  user = "kodi"              # Kodi's web server login, if it has one
+#  password = "${KODI_PASSWORD}"
+#  [[profiles.sources]]
+#  type = "stremio"           # history and library (as your watchlist)
+#  auth_key = ""              # python bot.py connect stremio
+#  [[profiles.sources]]
+#  type = "simkl"             # history, ratings, Plan to Watch
+#  client_id = ""             # simkl.com/settings/developer → new app (any redirect URL)
+#  access_token = ""          # python bot.py connect simkl
+#  [[profiles.sources]]
+#  type = "anilist"           # progress, scores, Planning
+#  user = "jake"
+#  # token = ""               # only for a private list
+#  [[profiles.sources]]
+#  type = "myanimelist"       # progress, scores, Plan to Watch (a public list)
+#  user = "jake"
+#  client_id = ""             # myanimelist.net/apiconfig → create ID
+#  [[profiles.sources]]
+#  type = "kitsu"             # progress, ratings, Planned (a public library)
+#  user = "jake"
+#  [[profiles.sources]]
+#  type = "mdblist"           # history, ratings, watchlist
+#  api_key = ""               # mdblist.com → Preferences → API key
+#  [[profiles.sources]]
+#  type = "tmdb"              # ratings and watchlist (TMDB keeps no history)
+#  account_id = ""            # python bot.py connect tmdb
+#  access_token = ""
+#  [[profiles.sources]]
+#  type = "publicmetadb"      # history and watchlist
+#  api_key = ""               # pm-…
+#  [[profiles.sources]]
+#  type = "flicklist"         # history, ratings, watchlist
+#  api_key = ""               # flicklist.tv → Settings → Developer → a key with the read scope (fs_live_…)
+
 # Another person on the same servers:
 # [[profiles]]
 # name = "sam"

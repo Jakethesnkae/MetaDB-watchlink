@@ -57,7 +57,7 @@ func body(s string) map[string]json.RawMessage {
 }
 
 func TestReadPlay(t *testing.T) {
-	p, err := readPlay("tv", body(`{"season": 2, "episode": 5, "watched_at": "2025-01-02T20:00:00Z", "ids": {"tmdb": 1399, "kitsu": "7442"}}`))
+	p, err := readPlay("watched", "tv", body(`{"season": 2, "episode": 5, "watched_at": "2025-01-02T20:00:00Z", "ids": {"tmdb": 1399, "kitsu": "7442"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +69,27 @@ func TestReadPlay(t *testing.T) {
 		`{"season": 1, "episode": 1, "aired": "2025-13-45"}`, `{"season": 1, "episode": 1, "numbering": "hama"}`,
 		`{"season": 1, "episode": 1, "ids": {"anidb": "abc"}}`, `{"season": 1, "episode": 1, "ids": {"plex": "1"}}`,
 		`{"season": 1, "episode": 1, "year": 3000}`, `{"season": 1, "episode": 1, "span": 51}`} {
-		if _, err := readPlay("tv", body(bad)); err == nil {
+		if _, err := readPlay("watched", "tv", body(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	future, _ := readPlay("movie", body(`{"watched_at": "2999-01-01T00:00:00Z"}`))
+	future, _ := readPlay("watched", "movie", body(`{"watched_at": "2999-01-01T00:00:00Z"}`))
 	eq(t, future.at.After(time.Now()), false, "a clock running fast counts as now")
+
+	r, err := readPlay("rating", "tv", body(`{"score": 8.5, "rated_at": "2025-01-02T20:00:00Z"}`)) // no episode needed
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, [2]any{r.score, r.at.Year()}, [2]any{8.5, 2025}, "a rating")
+	for _, bad := range []string{`{}`, `{"score": 0}`, `{"score": 8.3}`, `{"score": 11}`, `{"score": "8"}`, `{"score": 8, "rated_at": "now"}`} {
+		if _, err := readPlay("rating", "movie", body(bad)); err == nil {
+			t.Errorf("rating accepted %s", bad)
+		}
+	}
+	w, err := readPlay("watchlist", "tv", body(`{"added_at": "2024-05-01T00:00:00Z"}`))
+	if err != nil || w.at.Year() != 2024 {
+		t.Fatal("watchlist", err)
+	}
 }
 
 func TestKeyHash(t *testing.T) { // the value MetaDB's own Go code (internal/core/auth.go hashKey) gives

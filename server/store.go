@@ -47,10 +47,10 @@ var metadbID = regexp.MustCompile(`^[mt]\d+$`)
 // the last episode completes the show. New log rows get at, so imported history lands on the day it was watched.
 // Returns the progress after the play, or nil if it isn't counted.
 func markWatched(db *sql.DB, userID, media string, t *Title, season, episode int, at time.Time, span int) (*int, error) {
-	if !metadbID.MatchString(t.ID) {
-		return nil, &Fail{502, "metadb_unavailable", "MetaDB's API returned no id for that title.", ""}
+	entity, err := entityOf(t)
+	if err != nil {
+		return nil, err
 	}
-	entity, _ := strconv.ParseInt(t.ID[1:], 10, 64)
 	if media == "tv" && t.TmdbID == 0 {
 		return nil, &Fail{422, "no_episode_list", "This show has no TMDB record, so its episodes can't be counted.", ""}
 	}
@@ -76,13 +76,7 @@ func markWatched(db *sql.DB, userID, media string, t *Title, season, episode int
 	if total > 0 && to >= total {
 		status = "completed"
 	}
-	// The snapshot lists and profiles show (MetaDB fills it in the same way when someone rates or lists a title).
-	var date any
-	if d := t.Date(); d != "" {
-		date = d
-	}
-	if _, err := tx.Exec("UPDATE entity SET name = $1, image_path = $2, release_date = $3, updated_at = now() WHERE id = $4",
-		t.DisplayName(), nonEmpty(t.PosterPath), date, entity); err != nil {
+	if err := snapshot(tx, t, entity); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(`INSERT INTO library_entry (user_id, entity_id, status, progress) VALUES ($1, $2, $3, $4)
@@ -101,6 +95,67 @@ func markWatched(db *sql.DB, userID, media string, t *Title, season, episode int
 		return nil, err
 	}
 	return &to, tx.Commit()
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// snapshot fills in what lists and profiles show of a title (MetaDB does the same when someone rates or lists one).
+func snapshot(db execer, t *Title, entity int64) error {
+	var date any
+	if d := t.Date(); d != "" {
+		date = d
+	}
+	_, err := db.Exec("UPDATE entity SET name = $1, image_path = $2, release_date = $3, updated_at = now() WHERE id = $4",
+		t.DisplayName(), nonEmpty(t.PosterPath), date, entity)
+	return err
+}
+
+func entityOf(t *Title) (int64, error) {
+	if !metadbID.MatchString(t.ID) {
+		return 0, &Fail{502, "metadb_unavailable", "MetaDB's API returned no id for that title.", ""}
+	}
+	return strconv.ParseInt(t.ID[1:], 10, 64)
+}
+
+// rate saves a rating unless MetaDB has one made later (on the site, or by another source): the newer one wins.
+func rate(db *sql.DB, userID string, t *Title, score float64, at time.Time) (bool, error) {
+	entity, err := entityOf(t)
+	if err != nil {
+		return false, err
+	}
+	if err := snapshot(db, t, entity); err != nil {
+		return false, err
+	}
+	res, err := db.Exec(`INSERT INTO rating (user_id, entity_id, score, rated_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (user_id, entity_id) DO UPDATE SET score = EXCLUDED.score, rated_at = EXCLUDED.rated_at
+		WHERE rating.rated_at < EXCLUDED.rated_at AND rating.score <> EXCLUDED.score`, userID, entity, score, at)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// addToWatchlist adds a title to the watchlist, as MetaDB's own Trakt import does: not once it's being watched or
+// was watched (tracked), since watching takes it off the watchlist.
+func addToWatchlist(db *sql.DB, userID string, t *Title, at time.Time) (bool, error) {
+	entity, err := entityOf(t)
+	if err != nil {
+		return false, err
+	}
+	if err := snapshot(db, t, entity); err != nil {
+		return false, err
+	}
+	res, err := db.Exec(`INSERT INTO watchlist (user_id, entity_id, added_at)
+		SELECT $1::text, $2::bigint, $3::timestamptz WHERE NOT EXISTS (SELECT 1 FROM library_entry WHERE user_id = $1 AND entity_id = $2)
+		ON CONFLICT DO NOTHING`, userID, entity, at)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func nonEmpty(s *string) any {

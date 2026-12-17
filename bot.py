@@ -1,11 +1,13 @@
-"""MetaDB Watchlink: copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account.
+"""MetaDB Watchlink: copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, and your history,
+ratings and watchlist from players and trackers (sources.py).
 
 Reads each media server's watch history and sends each play to a Watchlink server, which logs it on MetaDB. Only
 what the media server has out of the box is used, nothing to install on it: the title's TMDB, TheTVDB or IMDb id
 from its built-in metadata, else the title and year; and each episode's air date, which finds the TMDB episode
 whatever the server's numbering. The first run imports your history (all of it, from a
 date, or none); after that it checks for new plays every few minutes. Settings: config.toml (see
-config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing.
+config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing;
+`connect simkl|tmdb|stremio` signs in once and prints the settings to paste.
 """
 
 import json
@@ -21,15 +23,18 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+import sources
+
 CONFIG = os.environ.get("WATCHLINK_CONFIG", "/config/config.toml")
 STATE = os.environ.get("WATCHLINK_STATE", os.path.join(os.path.dirname(CONFIG), "state.json"))
 EVENTS_FILE = os.path.join(os.path.dirname(STATE), "events.json")
 MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
 LIBRARY_FILE = os.path.join(os.path.dirname(STATE), "library.json")
-VERSION = "1.0.0"
+VERSION = sources.VERSION
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
-SOURCES = ("plex", "emby", "jellyfin", "silo")
+SERVERS = ("plex", "emby", "jellyfin", "silo")
+SOURCES = SERVERS + tuple(sources.FETCH)
 # How a server numbers episodes, as the Watchlink server takes it. Plex's episode-order setting (old and new names):
 PLEX_ORDERS = {"aired": "tvdb-default", "tvdbAiring": "tvdb-default", "dvd": "tvdb-dvd", "tvdbDvd": "tvdb-dvd",
                "absolute": "tvdb-absolute", "tvdbAbsolute": "tvdb-absolute", "tmdbAiring": "tmdb"}
@@ -64,7 +69,7 @@ def record(sid, play, result, detail="", metadb_id=None):
 
 def remember(play, metadb_id, answer):
     """Adds what the Watchlink server said about a title to the library."""
-    if not metadb_id or not answer:
+    if not metadb_id or not answer or play.get("kind", "watched") != "watched":
         return
     with LOCK:
         t = LIBRARY.setdefault(metadb_id, {"id": metadb_id, "media": play["media"], "progress": 0, "plays": 0})
@@ -302,19 +307,26 @@ def jellyfin_plays(src, since, undated):
         start += PAGE
 
 
-FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays, "silo": jellyfin_plays}
+FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays, "silo": jellyfin_plays, **sources.FETCH}
 
 
 # ---------- Sending ----------
 
 
+KEPT = {"rating": "MetaDB has a newer rating, or the same score", "watchlist": "already on your watchlist, or you've watched it"}
+
+
 def send(watchlink, key, play, dry_run):
-    """("logged" | "not_counted" | "skipped" | "preview", why, MetaDB id, the server's answer or None)."""
+    """("logged" | "not_counted" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
+    answer or None)."""
+    kind = play.get("kind", "watched")
     ref = pinned(play) or metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
         log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
         return "skipped", "the media server has neither an id nor a title for it", None, None
-    body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" else {}
+    body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" and kind == "watched" else {}
+    if kind == "rating":
+        body["score"] = play["score"]
     if play.get("numbering"):
         body["numbering"] = play["numbering"]
     ids = {**{k.lower(): str(v).strip() for k, v in play["ids"].items() if v}, **anime_ids(play["ids"])}
@@ -325,19 +337,23 @@ def send(watchlink, key, play, dry_run):
     if year.isdigit() and 1870 <= int(year) <= 2100:
         body["year"] = int(year)
     if play["at"]:
-        body["watched_at"] = iso(play["at"])
-    if play.get("aired"):  # lets the server find the TMDB episode whatever the numbering (see server.match_aired)
+        body[{"watched": "watched_at", "rating": "rated_at", "watchlist": "added_at"}[kind]] = iso(play["at"])
+    if play.get("aired") and kind == "watched":  # lets the server find the TMDB episode whatever the numbering (see server.match_aired)
         body.update(aired=play["aired"][:10], episode_title=play.get("episode_title") or "")
     if dry_run:
         how = f"by id {ref}" if ref != "search" else f"by title: {play['name']}" + (f" ({body['year']})" if "year" in body else "")
-        log(f"  [dry run] would log {play['label']} ({play['media']} {how}, {body.get('watched_at', 'no date')})")
+        log(f"  [dry run] would send {play['label']} ({play['media']} {how}, {iso(play['at']) if play['at'] else 'no date'})")
         return "preview", f"would be sent, matched {how}", None, None
     for _ in range(30):
-        req = urllib.request.Request(f"{watchlink}/api/watched/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",
+        req = urllib.request.Request(f"{watchlink}/api/{kind}/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=60) as res:
                 answer = json.load(res)
+                if kind != "watched":
+                    done = "rated" if kind == "rating" else "listed"
+                    log(f"  {play['label']}: " + (f"{done} -> {answer.get('id')}" if answer.get("saved") else f"kept, {KEPT[kind]}"))
+                    return ((done, "") if answer.get("saved") else ("unchanged", KEPT[kind])) + (answer.get("id"), answer)
                 if answer.get("progress") is None:
                     log(f"  {play['label']}: not counted, {answer.get('note')}")
                     return "not_counted", answer.get("note") or "", answer.get("id"), answer
@@ -400,6 +416,9 @@ def load_config(path):
             t = s.get("type")
             if t not in SOURCES:
                 problems.append(f"{name}: a source's type is one of {', '.join(SOURCES)}")
+            elif t in sources.NEEDS:
+                problems += [f"{name}/{t}: {k} ({hint})" for k, hint in sources.NEEDS[t].items() if not str(s.get(k) or "").strip()
+                             or k == "url" and not str(s[k]).startswith(("http://", "https://"))]
             elif not str(s.get("url", "")).startswith(("http://", "https://")):
                 problems.append(f"{name}/{t}: url, e.g. http://192.168.1.10:32400")
             elif t == "plex" and not s.get("token"):
@@ -432,26 +451,35 @@ def save_state(state):
 
 
 def source_id(prof, src):
-    return f"{prof['name']}:{src['type']}:{src['url'].rstrip('/')}"
+    where = src.get("url") or src.get("user") or src.get("account_id") or src.get("client_id") or ""
+    return f"{prof['name']}:{src['type']}:{str(where).rstrip('/')}"
 
 
 def sync_profile(cfg, prof, state, dry_run):
     for src in prof["sources"]:
         sid = source_id(prof, src)
         st = state.get(sid)
-        if st is None:  # first time: where the import starts
+        first = st is None
+        if first:  # where the import starts
             imp = str(prof.get("import", "all"))
             start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
             st = {"cursor": iso(start), "undated": imp == "all"}
-        st = dict(st)  # a copy: a dry run must not move where the real sync is up to
+        st = dict(st, sent=dict(st.get("sent") or {}))  # a copy: a dry run must not move where the real sync is up to
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
-        except (OSError, ValueError, KeyError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             log(f"{sid}: can't read the history: {e}")
             source_status(sid, error=f"can't read the history: {e}", checked=iso(datetime.now(timezone.utc)))
             continue
+        plays.sort(key=lambda p: (p["at"] is None, p["at"] or EPOCH))  # dated first, oldest first: the cursor follows
+        # Things a source doesn't date (a watchlist, a score) go once, and again when they change. Not importing
+        # the past: what's there on the first pass only marks the starting point.
+        keyed = [p for p in plays if p.get("key")]
+        plays = [p for p in plays if not p.get("key") or not (first and not st["undated"]) and st["sent"].get(p["key"]) != p["value"]]
+        if first and not st["undated"]:
+            st["sent"].update({p["key"]: p["value"] for p in keyed})
         if plays:
-            log(f"{sid}: {len(plays)} new play(s)")
+            log(f"{sid}: {len(plays)} new item(s)")
         error = None
         try:
             for play in plays:
@@ -460,6 +488,8 @@ def sync_profile(cfg, prof, state, dry_run):
                 remember(play, metadb_id, answer)
                 if play["at"]:
                     st["cursor"] = max(st["cursor"], iso(play["at"]))
+                if play.get("key") and not dry_run:
+                    st["sent"][play["key"]] = play["value"]
                 if not dry_run:
                     state[sid] = st
                     save_state(state)
@@ -527,6 +557,8 @@ def first_config():
 
 
 def main(argv):
+    if argv[:1] == ["connect"]:
+        return sources.connect(argv[1] if len(argv) > 1 else "")
     drop_root()
     cfg = first_config()
     if isinstance(cfg, str) and "--once" in argv:

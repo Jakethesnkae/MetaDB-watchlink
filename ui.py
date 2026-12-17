@@ -38,7 +38,7 @@ def status():
         rows = []
         for s in p["sources"]:
             sid = bot.source_id(p, s)
-            rows.append({"id": sid, "type": s["type"], "url": s["url"], "numbering": s.get("numbering"),
+            rows.append({"id": sid, "type": s["type"], "url": s.get("url") or s.get("user") or bot.sources.URLS.get(s["type"], ""), "numbering": s.get("numbering"),
                          "cursor": (state.get(sid) or {}).get("cursor"), "imported": sid in state, "counts": counts.get(sid, {}), **sources.get(sid, {})})
         profiles.append({"name": p["name"], "import": str(p.get("import", "all")), "sources": rows})
     return {**out, "profiles": profiles, "dry_run": bool(cfg.get("dry_run")), "interval_minutes": int(cfg.get("interval_minutes", 5)),

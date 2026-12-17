@@ -11,6 +11,8 @@
 //	      "numbering": "tvdb-default",                                         (how the server numbers: see tmdbEpisode)
 //	      "ids": {"tmdb": 1399, "tvdb": 121361}}                               (the show's ids, for the anime fallback)
 //	{id} can be "search": the title is then found by anime sites' ids, else by name and year (see identify).
+//	POST /api/rating/{movie|tv}/{id}    {"score": 8.5, "rated_at": "…", "name", "year", "ids"}   (0.5 to 10; the newer rating wins)
+//	POST /api/watchlist/{movie|tv}/{id} {"added_at": "…", "name", "year", "ids"}   (skipped once you track the title)
 //	GET  /api/me                        Authorization: Bearer <MetaDB API key>   (200 if the key works)
 //	GET  /health
 package main
@@ -45,12 +47,12 @@ func env(k, def string) string {
 }
 
 var (
-	watchedPath = regexp.MustCompile(`^/api/watched/(movie|tv)/([^/?]+)$`)
-	idRe        = regexp.MustCompile(`^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10}|search)$`) // MetaDB's API's ids, or search
-	bearer      = regexp.MustCompile(`(?i)^Bearer\s+(\S+)\s*$`)
-	dateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	idValue     = regexp.MustCompile(`^\d{1,9}$`)
-	idKeys      = map[string]bool{"tmdb": true, "tvdb": true, "anidb": true, "anilist": true, "mal": true, "kitsu": true, "simkl": true}
+	actionPath = regexp.MustCompile(`^/api/(watched|rating|watchlist)/(movie|tv)/([^/?]+)$`)
+	idRe       = regexp.MustCompile(`^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10}|search)$`) // MetaDB's API's ids, or search
+	bearer     = regexp.MustCompile(`(?i)^Bearer\s+(\S+)\s*$`)
+	dateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	idValue    = regexp.MustCompile(`^\d{1,9}$`)
+	idKeys     = map[string]bool{"tmdb": true, "tvdb": true, "anidb": true, "anilist": true, "mal": true, "kitsu": true, "simkl": true}
 )
 
 type server struct{ db *sql.DB }
@@ -110,11 +112,15 @@ type play struct {
 	aired, epTitle, name        string
 	numbering                   string
 	ids                         map[string]string
+	score                       float64 // a rating
 }
+
+// when names each action's date in the request body.
+var when = map[string]string{"watched": "watched_at", "rating": "rated_at", "watchlist": "added_at"}
 
 func invalid(msg string) error { return &Fail{400, "invalid_request", msg, ""} }
 
-func readPlay(media string, body map[string]json.RawMessage) (*play, error) {
+func readPlay(action, media string, body map[string]json.RawMessage) (*play, error) {
 	p := &play{at: time.Now().UTC(), ids: map[string]string{}}
 	var problems []string
 	whole := func(key string, lo, hi int) int {
@@ -125,10 +131,16 @@ func readPlay(media string, body map[string]json.RawMessage) (*play, error) {
 		}
 		return int(f)
 	}
-	if media == "tv" {
+	if media == "tv" && action == "watched" {
 		p.season, p.episode = whole("season", 0, 9999), whole("episode", 1, 99999)
 	}
-	if raw, ok := body["watched_at"]; ok && string(raw) != "null" {
+	if action == "rating" {
+		if json.Unmarshal(body["score"], &p.score) != nil || p.score < 0.5 || p.score > 10 || p.score*2 != math.Trunc(p.score*2) {
+			problems = append(problems, "score: 0.5 to 10, in steps of 0.5")
+		}
+	}
+	at := when[action]
+	if raw, ok := body[at]; ok && string(raw) != "null" {
 		var s string
 		t, err := time.Time{}, json.Unmarshal(raw, &s)
 		if err == nil {
@@ -136,9 +148,9 @@ func readPlay(media string, body map[string]json.RawMessage) (*play, error) {
 		}
 		switch {
 		case err != nil:
-			problems = append(problems, "watched_at: use ISO 8601 with a time zone, e.g. 2026-12-10T21:30:00Z")
+			problems = append(problems, at+": use ISO 8601 with a time zone, e.g. 2026-12-10T21:30:00Z")
 		case t.Year() < 1900:
-			problems = append(problems, "watched_at: expected a date from 1900 on")
+			problems = append(problems, at+": expected a date from 1900 on")
 		case t.Before(p.at):
 			p.at = t // a server clock running fast counts as now
 		}
@@ -203,13 +215,13 @@ func readPlay(media string, body map[string]json.RawMessage) (*play, error) {
 	return p, nil
 }
 
-func (s *server) watched(w http.ResponseWriter, r *http.Request) {
-	m := watchedPath.FindStringSubmatch(r.URL.Path)
+func (s *server) act(w http.ResponseWriter, r *http.Request) {
+	m := actionPath.FindStringSubmatch(r.URL.Path)
 	if m == nil || r.Method != "POST" {
 		fail(w, &Fail{404, "not_found", "No such endpoint.", ""})
 		return
 	}
-	media, ref := m[1], m[2]
+	action, media, ref := m[1], m[2], m[3]
 	if !idRe.MatchString(ref) {
 		fail(w, invalid("id: use a MetaDB id (m1042, t87), a TMDB id, or imdb-tt…, tvdb-…, anidb-…"))
 		return
@@ -237,7 +249,7 @@ func (s *server) watched(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p, err := readPlay(media, body)
+	p, err := readPlay(action, media, body)
 	if err != nil {
 		fail(w, err)
 		return
@@ -247,7 +259,12 @@ func (s *server) watched(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	result, err := s.place(media, ref, key, userID, p)
+	var result map[string]any
+	if action == "watched" {
+		result, err = s.place(media, ref, key, userID, p)
+	} else {
+		result, err = s.keep(action, media, ref, key, userID, p)
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -255,8 +272,29 @@ func (s *server) watched(w http.ResponseWriter, r *http.Request) {
 	answer(w, 200, result)
 }
 
-// place finds the title and TMDB episode for a play and logs it.
-func (s *server) place(media, ref, key, userID string, p *play) (map[string]any, error) {
+// keep saves a rating or a watchlist entry. "saved" is false when MetaDB keeps what it has: a rating made there
+// later, or a title already tracked or on the watchlist.
+func (s *server) keep(action, media, ref, key, userID string, p *play) (map[string]any, error) {
+	t, err := findTitle(media, ref, key, p)
+	if err != nil {
+		return nil, err
+	}
+	var saved bool
+	if action == "rating" {
+		saved, err = rate(s.db, userID, t, p.score, p.at)
+	} else {
+		saved, err = addToWatchlist(s.db, userID, t, p.at)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := about(t)
+	out["id"], out["saved"] = t.ID, saved
+	return out, nil
+}
+
+// findTitle: the title a request names, by MetaDB's ids, else anime sites' ids, else name and year.
+func findTitle(media, ref, key string, p *play) (*Title, error) {
 	if ref == "search" { // no TMDB, IMDb, TheTVDB or AniDB id: anime sites' ids, else the title
 		tmdbID, ids := fromAnimeSites(media, p.ids)
 		p.ids = ids
@@ -277,6 +315,12 @@ func (s *server) place(media, ref, key, userID string, p *play) (map[string]any,
 		}
 		t, err = title(media, strconv.Itoa(hit.TmdbID), key)
 	}
+	return t, err
+}
+
+// place finds the title and TMDB episode for a play and logs it.
+func (s *server) place(media, ref, key, userID string, p *play) (map[string]any, error) {
+	t, err := findTitle(media, ref, key, p)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +417,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /api/me", s.me)
-	mux.HandleFunc("/api/watched/", s.watched)
+	for _, a := range []string{"watched", "rating", "watchlist"} {
+		mux.HandleFunc("/api/"+a+"/", s.act)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, &Fail{404, "not_found", "No such endpoint.", ""})
 	})

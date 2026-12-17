@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS library_entry (user_id text NOT NULL REFERENCES "user
 CREATE TABLE IF NOT EXISTS watch_event (id bigserial PRIMARY KEY, user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
   entity_id bigint NOT NULL REFERENCES entity(id) ON DELETE CASCADE, episode int, minutes int NOT NULL DEFAULT 0,
   watched_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS rating (user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, entity_id bigint NOT NULL REFERENCES entity(id),
+  score numeric(3, 1) NOT NULL CHECK (score BETWEEN 0.5 AND 10 AND score * 2 = floor(score * 2)), rated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, entity_id));
 """
 
 SHOW = {"tmdb_id": 1399, "name": "Game of Thrones", "poster_path": "/got.jpg", "first_air_date": "2011-04-17", "number_of_episodes": 20,
@@ -148,7 +151,8 @@ class Fakes(BaseHTTPRequestHandler):
             got, remake, fc = {"id": "t87", **SHOW}, {"id": "t999", **REMAKE}, {"id": "m1042", **MOVIE}
             aot = {"id": "t300", **AOT}
             known = {"/api/v1/tv/1399": got, "/api/v1/tv/t87": got, "/api/v1/tv/tvdb-121361": got, "/api/v1/tv/t999": remake, "/api/v1/tv/anidb-9541": aot, "/api/v1/tv/1429": aot,
-                     "/api/v1/movie/imdb-tt0137523": fc, "/api/v1/movie/550": fc, "/api/v1/movie/m1042": fc,
+                     "/api/v1/movie/imdb-tt0137523": fc, "/api/v1/movie/11645": {"id": "m2000", "tmdb_id": 11645, "title": "Ran"},
+                     "/api/v1/movie/11646": {"id": "m2001", "tmdb_id": 11646, "title": "Kagemusha"}, "/api/v1/movie/550": fc, "/api/v1/movie/m1042": fc,
                      **{f"/api/v1/tv/1399/season/{n}": {"episodes": eps} for n, eps in SEASONS.items()},
                      "/api/v1/tv/999/season/1": {"episodes": [{"episode_number": i, "air_date": str(date(2026, 3, 1) + timedelta(weeks=i - 1))} for i in range(1, 9)]}}
             tmdb = lambda s, e: {"season": s, "episode": e, "name": ""}  # noqa: E731
@@ -222,7 +226,8 @@ class EndToEnd(unittest.TestCase):
                          ON CONFLICT DO NOTHING""")
             c.execute("""INSERT INTO apikey (id, "configId", "referenceId", key, enabled, "createdAt", "updatedAt")
                          VALUES ('k1', 'default', 'u-jake', %s, true, now(), now()) ON CONFLICT DO NOTHING""", (key_hash(KEY),))
-            c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (300, 'tv', 1429), (1042, 'movie', 550) ON CONFLICT DO NOTHING")
+            c.execute("INSERT INTO entity (id, kind, tmdb_id) VALUES (87, 'tv', 1399), (300, 'tv', 1429), (1042, 'movie', 550), (2000, 'movie', 11645), "
+                      "(2001, 'movie', 11646) ON CONFLICT DO NOTHING")
             c.execute("INSERT INTO watchlist (user_id, entity_id) VALUES ('u-jake', 87) ON CONFLICT DO NOTHING")
         cls.fakes, cls.fakes_httpd = serve(Fakes)
         binary = server_binary()
@@ -302,7 +307,7 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(self.rows("""SELECT "lastRequest" IS NOT NULL FROM apikey""")[0][0])
         with open(bot.STATE) as f:
             saved = json.load(f)
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False}, "skipped plays still move on")
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.
         before = self.rows("SELECT count(*) FROM watch_event")
@@ -317,6 +322,32 @@ class EndToEnd(unittest.TestCase):
         got = bot.LIBRARY["t87"]
         self.assertEqual((got["title"], got["progress"], got["episodes"], got["anime"], got["media"]), ("Game of Thrones", 20, 20, False, "tv"))
         self.assertEqual(bot.LIBRARY["m1042"]["title"], "Fight Club")
+
+    def test_ratings_and_watchlist(self):
+        from datetime import datetime, timezone
+        import sources
+
+        def send(item):
+            return bot.send(self.watchlink, KEY, item, dry_run=False)[:2]
+        at = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)  # noqa: E731
+        try:
+            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 8.0, at(2025))), ("rated", ""))
+            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 6.0, at(2024)))[0], "unchanged", "an older rating doesn't win")
+            self.assertEqual(self.rows("SELECT score::float FROM rating WHERE entity_id = 2000"), [(8.0,)])
+            self.assertEqual(send(sources.rating("movie", {"tmdb": "11645"}, "Ran", 1985, 9.5, at(2026)))[0], "rated", "a newer one does")
+            self.assertEqual(self.rows("SELECT score::float, rated_at = '2026-01-01Z' FROM rating WHERE entity_id = 2000"), [(9.5, True)])
+            self.assertEqual(self.rows("SELECT name FROM entity WHERE id = 2000"), [("Ran",)])
+            self.assertEqual(send(sources.listed("movie", {"tmdb": "11645"}, "Ran", None, at(2025)))[0], "listed")
+            self.assertEqual(send(sources.listed("movie", {"tmdb": "11645"}, "Ran", None, None))[0], "unchanged", "already there")
+            self.rows("INSERT INTO library_entry (user_id, entity_id, status, progress) VALUES ('u-jake', 2001, 'completed', 1) RETURNING 1")
+            self.assertEqual(send(sources.listed("movie", {"tmdb": "11646"}, "Kagemusha", None, None))[0], "unchanged", "watched: not wanted any more")
+            self.assertEqual(self.rows("SELECT entity_id FROM watchlist WHERE entity_id >= 2000"), [(2000,)])
+            bad = sources.rating("movie", {"tmdb": "11645"}, "Ran", None, 8.0, None)
+            bad["score"] = 8.3
+            self.assertEqual(send(bad)[0], "skipped", "the server checks the score")
+        finally:
+            self.rows("DELETE FROM watchlist WHERE entity_id >= 2000 RETURNING 1")
+            self.rows("DELETE FROM library_entry WHERE entity_id >= 2000 RETURNING 1")
 
     def test_bad_key(self):
         play = {"media": "movie", "ids": {"tmdb": "550"}, "at": None, "label": "Fight Club"}
