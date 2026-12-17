@@ -83,6 +83,43 @@ class UI(unittest.TestCase):
         self.assertEqual(self.call("/api/preview", {}, password="hunter2")[0], 202)
         self.assertTrue(bot.WAKE.is_set() and bot.PENDING["preview"], "Preview wakes the sync loop for a dry run")
 
+    def test_login_page(self):
+        self.start("hunter2")
+
+        def go(path, body=None, cookie=None):
+            req = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})})
+            try:
+                with urllib.request.urlopen(req) as res:
+                    return res.status, res.read(), res.headers.get("Set-Cookie")
+            except urllib.error.HTTPError as e:
+                return e.code, e.read(), e.headers.get("Set-Cookie")
+
+        code, page, _ = go("/")
+        self.assertEqual(code, 200)
+        self.assertIn(b"Sign in", page, "signed out: the login page")
+        self.assertNotIn(b"Dashboard", page)
+        code, _, set_cookie = go("/api/login", {"password": "wrong"})
+        self.assertEqual((code, set_cookie), (401, None))
+        code, _, set_cookie = go("/api/login", {"password": "hunter2"})
+        self.assertEqual(code, 200)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=Strict", set_cookie)
+        cookie = set_cookie.split(";")[0]
+        self.assertNotIn("hunter2", cookie, "the cookie never holds the password")
+        self.assertIn(b"Dashboard", go("/", cookie=cookie)[1], "signed in: the app")
+        self.assertEqual(go("/api/status", cookie=cookie)[0], 200)
+        self.assertEqual(go("/api/preview", {}, cookie=cookie)[0], 202)
+
+        name, value = cookie.split("=", 1)
+        expires, sig = value.split(".")
+        self.assertEqual(go("/api/status", cookie=f"{name}={int(expires) + 999}.{sig}")[0], 401, "a changed date breaks the signature")
+        self.assertEqual(go("/api/status", cookie=f"{name}={ui.session('hunter2', 1000)}")[0], 401, "expired")
+        self.assertIn("Max-Age=0", go("/api/logout", {})[2], "sign out clears the cookie")
+
+        bot.CURRENT["cfg"] = {**bot.CURRENT["cfg"], "ui_password": "new one"}
+        self.assertEqual(go("/api/status", cookie=cookie)[0], 401, "a new password signs everyone out")
+
     def test_config_is_checked_before_saving(self):
         self.start("pw")
         code, body = self.call("/api/config", {"text": 'watchlink_url = "nope"'}, password="pw")

@@ -33,7 +33,7 @@
   .side nav a[aria-current="page"] svg { color: var(--accent); }
   .side nav svg { width: 19px; height: 19px; flex: none; }
   .side .group { color: var(--muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; padding: 22px 12px 8px; }
-  .side footer { margin-top: auto; border-top: 1px solid var(--line); padding: 14px 8px 0; color: var(--muted); font-size: 13px; }
+  .side footer { margin-top: auto; border-top: 1px solid var(--line); padding: 14px 8px 0; color: var(--muted); font-size: 13px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
   .backdrop { display: none; }
 
   /* Top bar and content */
@@ -135,7 +135,8 @@
     <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
     <a href="#about" data-page="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>About</a>
   </nav>
-  <footer>MetaDB Watchlink <span id="version"></span></footer>
+  <footer>MetaDB Watchlink <span id="version"></span>
+    <button class="btn small" id="signout" type="button" hidden>Sign out</button></footer>
 </aside>
 <div class="backdrop" id="backdrop"></div>
 
@@ -263,6 +264,7 @@ function ago(iso) {
 const day = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 async function api(path, opts) {
   const res = await fetch(path, opts);
+  if (res.status === 401) { location.href = "/"; throw new Error("Signed out"); }  // the login page
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
@@ -283,6 +285,7 @@ function renderStatus() {
       : ["Fill in config.toml in the bot's config folder (on Unraid: appdata/metadb-watchlink), or set a web UI password to do it here. Syncing starts as soon as it's valid. What's missing:"]));
     $("setup-problems").textContent = s.setup;
   }
+  $("signout").hidden = !s.editable;
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
   for (const id of ["sync", "preview", "m-add"]) {
     $(id).disabled = !s.editable || (id !== "m-add" && !!s.syncing);
@@ -415,6 +418,10 @@ for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
 
 show();
 setInterval(() => { if (page !== "settings" && page !== "matches") refresh(); }, 5000);
+$("signout").addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" });
+  location.href = "/";
+});
 </script>
 </body>
 </html>

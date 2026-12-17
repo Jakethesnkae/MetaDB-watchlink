@@ -8,7 +8,7 @@ interval_minutes = 5
 # true: only show what would be sent. Also: docker compose run --rm watchlink --once --dry-run
 dry_run = false
 
-# The web UI on port 8091. Without a password it's read-only; with one, every page asks for it (any user name)
+# The web UI on port 8091. Without a password it's read-only; with one, it opens on a login page
 # and Sync now, Preview, Matches and Settings work. It's plain HTTP: keep it on your home network.
 ui_password = ""
 # ui_port = 8091

@@ -1,25 +1,39 @@
 """MetaDB Watchlink's web UI, served by the bot on its own thread (port 8091 by default).
 
 Without a password it's read-only: the dashboard and the timeline. With `ui_password` in config.toml (or
-WATCHLINK_UI_PASSWORD), every page asks for it (any user name), and Sync now, Preview and the config editor work.
+WATCHLINK_UI_PASSWORD), a login page asks for it, and Sync now, Preview and the config editor work. Signing in sets a
+cookie for 30 days, signed with the password, so changing the password signs everyone out. Scripts can send the
+password as HTTP Basic auth instead (any user name).
 """
 
 import base64
+import hashlib
 import hmac
 import json
 import os
 import threading
+import time
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import bot
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui.html"), "rb") as f:
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "ui.html"), "rb") as f:
     PAGE = f.read()
+with open(os.path.join(HERE, "login.html"), "rb") as f:
+    LOGIN = f.read()
+COOKIE, SESSION = "watchlink_session", 30 * 86400
 
 
 def password():
     return str(bot.CURRENT["cfg"].get("ui_password") or os.environ.get("WATCHLINK_UI_PASSWORD") or "")
+
+
+def session(pw, expires):
+    """A signed-in cookie's value: when it expires, signed with the password."""
+    return f"{expires}." + hmac.new(pw.encode(), f"watchlink-session:{expires}".encode(), hashlib.sha256).hexdigest()
 
 
 def status():
@@ -98,23 +112,54 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def signed_in(self, pw):
+        """The session cookie, or the password as Basic auth. A wrong password waits a second, against guessing."""
+        morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+        expires = (morsel.value if morsel else "").split(".", 1)[0]
+        if expires.isdigit() and int(expires) > time.time() and hmac.compare_digest(morsel.value.encode(), session(pw, int(expires)).encode()):
+            return True
+        sent = self.headers.get("Authorization", "")
+        if not sent.startswith("Basic "):
+            return False
+        try:
+            given = base64.b64decode(sent[6:]).decode().split(":", 1)[1]
+        except (ValueError, IndexError):
+            given = ""
+        if hmac.compare_digest(given.encode(), pw.encode()):
+            return True
+        time.sleep(1)
+        return False
+
     def allowed(self, changes):
-        """True if the request may go ahead; otherwise answers it. Changes need a password to be set."""
+        """True if the request may go ahead; otherwise answers it (the login page, for the page itself). Changes
+        need a password to be set."""
         pw = password()
         if not pw:
             if not changes:
                 return True
             self.answer(403, {"error": "Set ui_password in config.toml to sync and edit from here."})
             return False
-        sent = self.headers.get("Authorization", "")
-        try:
-            given = base64.b64decode(sent[6:]).decode().split(":", 1)[1] if sent.startswith("Basic ") else ""
-        except (ValueError, IndexError):
-            given = ""
-        if hmac.compare_digest(given.encode(), pw.encode()):
+        if self.signed_in(pw):
             return True
-        self.answer(401, {"error": "Password needed."}, headers={"WWW-Authenticate": 'Basic realm="MetaDB Watchlink"'})
+        if urlparse(self.path).path == "/":
+            self.answer(200, LOGIN, "text/html; charset=utf-8")
+        else:
+            self.answer(401, {"error": "Sign in first."})
         return False
+
+    def login(self):
+        pw = password()
+        try:
+            given = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096))).get("password")
+        except (ValueError, AttributeError):
+            given = None
+        if not pw:
+            return self.answer(400, {"error": "No password is set: the web UI is open, read-only."})
+        if not isinstance(given, str) or not hmac.compare_digest(given.encode(), pw.encode()):
+            time.sleep(1)
+            return self.answer(401, {"error": "That password isn't right."})
+        expires = int(time.time()) + SESSION
+        self.answer(200, {"ok": True}, headers={"Set-Cookie": f"{COOKIE}={session(pw, expires)}; Max-Age={SESSION}; Path=/; HttpOnly; SameSite=Strict"})
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -151,6 +196,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == "/api/login":
+            return self.login()
+        if u.path == "/api/logout":
+            return self.answer(200, {"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
         if not self.allowed(changes=True):
             return
         if u.path in ("/api/sync", "/api/preview"):
