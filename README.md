@@ -88,14 +88,14 @@ The container runs as user `1000:1000`. If `./config` belongs to someone else, s
 
 ### Unraid
 
-1. Add the template. In Unraid's terminal:
+1. In **Apps** (Community Applications), search for **MetaDB Watchlink** and click **Install**. Until it's listed there, add the template by hand in Unraid's terminal, then go to **Docker → Add Container** and pick **MetaDB-Watchlink** under Template:
 
    ```bash
    wget -O /boot/config/plugins/dockerMan/templates-user/my-MetaDB-Watchlink.xml \
-     https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/unraid/metadb-watchlink.xml
+     https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/templates/metadb-watchlink.xml
    ```
 
-2. **Docker → Add Container**, pick **MetaDB-Watchlink** under Template, set a **Web UI password**, and **Apply**.
+2. Set a **Web UI password** and **Apply**.
 3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, fill in your MetaDB API key and your media servers, and **Save**. Syncing starts straight away, no restart needed.
 
 Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead; the bot picks it up within a few seconds.
@@ -174,6 +174,10 @@ Authorization: Bearer <MetaDB API key>
 ```
 
 `numbering` (optional) says how `season` and `episode` are numbered: `tvdb-default` (TheTVDB's aired order), `tvdb-dvd`, `tvdb-absolute`, `tmdb` or `anidb`. `ids` (optional: `tmdb`, `tvdb`, `anidb`) are the show's, for the anime fallback. `aired` and `episode_title` (optional) find the TMDB episode that aired that day; `span` counts more episodes in the same file (see "Matching"). `{id}` can be `search`: the title is then found by `name` and `year` and proven by `aired`. Otherwise `{id}` takes anything MetaDB's API does: `550`, `m1042`, `imdb-tt0137523`, `tvdb-81189`, `anidb-1`. Shows need `season` and `episode`. `watched_at` is optional and defaults to now. The answer is `200 {"id": "t87", "progress": 13}`; errors are `{"error": {"code", "message"}}` with MetaDB's codes. A `429` from MetaDB's rate limit (40 requests per 10 seconds per key) is passed on with `Retry-After`, and the bot waits. Titles are cached for 6 hours, so importing a long show costs one MetaDB API call, not one per episode.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Tests
 

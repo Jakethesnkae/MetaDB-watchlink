@@ -1,0 +1,13 @@
+<CommunityApplications>
+  <Profile>
+**MetaDB Watchlink** copies what you watch on Plex, Emby, Jellyfin and Silo to your [MetaDB](https://metadb.net) account: movies as watched, shows as episodes watched, with the date you watched them.
+
+- Imports your watch history on the first run, then keeps syncing every few minutes
+- Its own matching, with nothing to install on your media servers: anime and any episode numbering (TheTVDB, absolute, AniDB) land on the right episode
+- A web UI with a dashboard, your synced anime, TV shows and movies, the history of every play, pinned matches, logs and settings
+
+Help and bug reports: [GitHub issues](https://github.com/Jakethesnkae/MetaDB-watchlink/issues).
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/icon.png</Icon>
+  <WebPage>https://github.com/Jakethesnkae/MetaDB-watchlink</WebPage>
+</CommunityApplications>

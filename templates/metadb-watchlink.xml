@@ -4,22 +4,23 @@
   <Repository>ghcr.io/jakethesnkae/metadb-watchlink:latest</Repository>
   <Registry>https://github.com/Jakethesnkae/MetaDB-watchlink/pkgs/container/metadb-watchlink</Registry>
   <Network>bridge</Network>
-  <MyIP/>
-  <Shell>sh</Shell>
+  <Shell>bash</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/Jakethesnkae/MetaDB-watchlink/issues</Support>
   <Project>https://github.com/Jakethesnkae/MetaDB-watchlink</Project>
   <Overview>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account (metadb.net): movies as watched, shows as episodes watched, with the date you watched them. It imports your history on the first run, then keeps syncing every few minutes. Anime and any episode numbering land on the right episode, with nothing to install on your media servers. Includes a web UI with a dashboard, your synced anime, TV shows and movies, the history of every play, pinned matches, logs and settings.[br][br]First start: open the web UI, go to Settings and fill in your MetaDB API key and media servers (or edit config.toml in the appdata folder). Syncing starts as soon as the config is valid.</Overview>
   <Category>MediaApp:Video Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8091]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/unraid/metadb-watchlink.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/unraid/icon.png</Icon>
-  <ExtraParams/>
-  <PostArgs/>
-  <CPUset/>
-  <DateInstalled/>
-  <DonateText/>
-  <DonateLink/>
+  <TemplateURL>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/templates/metadb-watchlink.xml</TemplateURL>
+  <ReadMe>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/README.md</ReadMe>
+  <Icon>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/icon.png</Icon>
+  <ExtraSearchTerms>metadb plex emby jellyfin silo anime scrobble sync watched history trakt</ExtraSearchTerms>
+  <Screenshot>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/docs/screenshot-dashboard.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/Jakethesnkae/MetaDB-watchlink/main/docs/screenshot-anime.png</Screenshot>
+  <Changes>Initial release</Changes>
+  <Date>2026-12-17</Date>
+  <MinVer>6.9</MinVer>
+  <License>MIT</License>
   <Requires>A MetaDB account and API key (MetaDB → Settings → API keys), and Plex, Emby, Jellyfin or Silo.</Requires>
   <Config Name="Web UI port" Target="8091" Default="8091" Mode="tcp" Description="The web UI." Type="Port" Display="always" Required="true" Mask="false">8091</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/metadb-watchlink" Mode="rw" Description="config.toml, where the bot is up to, history, library and pinned matches." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/metadb-watchlink</Config>
