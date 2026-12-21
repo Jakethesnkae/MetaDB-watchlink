@@ -253,6 +253,7 @@ def plex_plays(src, since, undated):
         if len(rows) < PAGE:
             return plays[::-1]
         start += PAGE
+        log(f"  read {start} plays from Plex so far…")
 
 
 # ---------- Emby, Jellyfin and Silo (Jellyfin started as Emby; Silo speaks Jellyfin's API) ----------
@@ -368,6 +369,7 @@ def send(watchlink, key, play, dry_run):
                 msg = ""
             if e.code == 429:
                 wait = e.headers.get("Retry-After", "")
+                log(f"  MetaDB's limit (40 requests every 10 seconds): waiting {int(wait) if wait.isdigit() else 10}s")
                 time.sleep(int(wait) if wait.isdigit() else 10)
                 continue
             if e.code in (401, 403):
@@ -469,6 +471,7 @@ def sync_profile(cfg, prof, state, dry_run):
             start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
             st = {"cursor": iso(start), "undated": imp == "all"}
         st = dict(st, sent=dict(st.get("sent") or {}))  # a copy: a dry run must not move where the real sync is up to
+        log(f"{sid}: reading history" + (" (the first import can take a few minutes)" if first and st["undated"] else f" since {st['cursor']}"))
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
@@ -556,6 +559,8 @@ def run_pass(cfg, state, dry_run):
     with LOCK:
         STATUS["syncing"] = "preview" if dry_run else "sync"
     try:
+        if not cfg.get("watchlink_url") and (MATCHER["proc"] is None or MATCHER["proc"].poll() is not None):
+            log("starting the matcher (the first time, it loads the anime mappings: up to a minute)")
         try:
             cfg = dict(cfg, watchlink_url=matcher(cfg))
         except OSError as e:
