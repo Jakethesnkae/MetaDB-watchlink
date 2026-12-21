@@ -16,7 +16,7 @@ ui_password = ""
 
 # One profile per person. Each sends to that person's MetaDB account.
 [[profiles]]
-name = "jake"
+name = "me"                   # any label: shown in the web UI and logs
 metadb_api_key = ""          # MetaDB → Settings → API keys (starts with mdb_)
 
 # What to import the first time: "all", "none" (only new plays from now on), or a date like "2025-01-01".
@@ -33,7 +33,7 @@ import = "all"
 #  type = "jellyfin"          # or "emby", or "silo"
 #  url = "http://192.168.1.10:8096"
 #  api_key = ""               # Dashboard → API Keys
-#  user = "jake"              # your user name on that server
+#  user = "yourname"            # your user name on that server
 #  numbering = "tvdb"        # how your files number episodes: "tvdb" (Sonarr), "tvdb-dvd", "tvdb-absolute", "tmdb" or "anidb".
 #                             # Leave it out if unsure: air dates still match. (Plex says this itself.)
 
@@ -44,12 +44,12 @@ import = "all"
 #  type = "tautulli"          # Plex history, kept by Tautulli
 #  url = "http://192.168.1.10:8181"
 #  api_key = ""               # Tautulli → Settings → Web Interface → API key
-#  user = "jake"              # your Plex user name (leave out for everyone's plays)
+#  user = "yourname"            # your Plex user name (leave out for everyone's plays)
 #  [[profiles.sources]]
 #  type = "tracearr"          # Plex, Jellyfin and Emby history, kept by Tracearr
 #  url = "http://192.168.1.10:3000"
 #  api_key = ""               # Tracearr → Settings → API (trr_pub_…)
-#  user = "jake"              # your user name in Tracearr
+#  user = "yourname"            # your user name in Tracearr
 #  [[profiles.sources]]
 #  type = "kodi"              # history and your ratings; Kodi: Settings → Services → Control → allow HTTP control
 #  url = "http://192.168.1.20:8080"
@@ -64,15 +64,15 @@ import = "all"
 #  access_token = ""          # python bot.py connect simkl
 #  [[profiles.sources]]
 #  type = "anilist"           # progress, scores, Planning
-#  user = "jake"
+#  user = "yourname"
 #  # token = ""               # only for a private list
 #  [[profiles.sources]]
 #  type = "myanimelist"       # progress, scores, Plan to Watch (a public list)
-#  user = "jake"
+#  user = "yourname"
 #  client_id = ""             # myanimelist.net/apiconfig → create ID
 #  [[profiles.sources]]
 #  type = "kitsu"             # progress, ratings, Planned (a public library)
-#  user = "jake"
+#  user = "yourname"
 #  [[profiles.sources]]
 #  type = "mdblist"           # history, ratings, watchlist
 #  api_key = ""               # mdblist.com → Preferences → API key

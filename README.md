@@ -123,7 +123,7 @@ Set `ui_password` in `config.toml` to use Sync now, Preview, Matches and Setting
 interval_minutes = 5
 
 [[profiles]]
-name = "jake"
+name = "me"
 metadb_api_key = "mdb_..."
 import = "all"            # "all", "none", or a date like "2025-01-01"
 
@@ -136,7 +136,7 @@ import = "all"            # "all", "none", or a date like "2025-01-01"
   type = "jellyfin"       # or "emby", or "silo"
   url = "http://192.168.1.10:8096"
   api_key = "..."
-  user = "jake"
+  user = "yourname"
 ```
 
 `config.example.toml` has every setting. Any value can come from the environment, as in `metadb_api_key = "${JAKE_METADB_KEY}"`.
