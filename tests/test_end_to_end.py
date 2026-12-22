@@ -156,7 +156,7 @@ class Fakes(BaseHTTPRequestHandler):
                      **{f"/api/v1/tv/1399/season/{n}": {"episodes": eps} for n, eps in SEASONS.items()},
                      "/api/v1/tv/999/season/1": {"episodes": [{"episode_number": i, "air_date": str(date(2026, 3, 1) + timedelta(weeks=i - 1))} for i in range(1, 9)]}}
             tmdb = lambda s, e: {"season": s, "episode": e, "name": ""}  # noqa: E731
-            known["/api/v1/tv/1399/orders/tvdb-default"] = {"order": {"key": "tvdb-default", "groups": [  # TheTVDB splits TMDB's season 2
+            known["/api/v1/tv/1399/orders/tvdb-official"] = {"order": {"key": "tvdb-official", "groups": [  # TheTVDB splits TMDB's season 2
                 {"name": "Specials", "episodes": [tmdb(0, 1)]},
                 {"name": "Season 1", "episodes": [tmdb(1, e) for e in range(1, 11)]},
                 {"name": "Season 2", "episodes": [tmdb(2, e) for e in range(1, 6)]},
