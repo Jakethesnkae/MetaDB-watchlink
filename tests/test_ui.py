@@ -186,8 +186,8 @@ class UI(unittest.TestCase):
                "/tv/t5": {"id": "t5", "name": "Ninjago", "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 16, "name": "Crystalized", "episode_count": 30},
                                                                   {"season_number": 17, "name": "Next", "episode_count": 9, "air_date": "2999-01-01"}]},
                "/tv/t5/orders/tvdb-default": {"order": {"groups": [{"name": "Season 1", "episodes": [
-                   {"name": "One", "airDate": "2012-01-14", "season": 1, "episode": 1}, {"name": "Extra", "airDate": None, "season": None, "episode": None},
-                   {"name": "Next", "airDate": "2999-01-01"}]}, {"name": "Specials", "episodes": []}]}},
+                   {"name": "One", "air_date": "2012-01-14", "season": 1, "episode": 1}, {"name": "Extra", "air_date": None, "season": None, "episode": None},
+                   {"name": "Next", "air_date": "2999-01-01"}]}, {"name": "Specials", "episodes": []}]}},
                "/tv/t5/season/16": {"episodes": [{"episode_number": 18, "name": "The Coming of the King", "air_date": "2022-10-01"},
                                              {"episode_number": 19, "name": "Next", "air_date": "2999-01-01"}, {"episode_number": 20, "air_date": None}]}}
         asked = []
@@ -210,6 +210,21 @@ class UI(unittest.TestCase):
             for bad in ("/api/show?id=../me", "/api/season?id=t5&season=x", "/api/search?media=me&q=x", "/api/search?media=tv&q="):
                 self.assertEqual(self.call(bad, password="pw")[0], 400, bad)
         self.assertEqual(set(asked), {"Bearer mdb_secretkey"})
+
+        waited, answers = [], []
+
+        def busy(url, headers, params=None):
+            a = answers.pop(0) if answers else 503
+            if isinstance(a, int):
+                raise urllib.error.HTTPError(url, a, "", {}, None)
+            return a
+        order = lambda: self.call("/api/order?id=t5", password="pw")  # noqa: E731
+        with mock.patch.object(bot, "get_json", busy), mock.patch.object(ui.time, "sleep", waited.append):
+            answers[:] = [429, 502, {"order": {"groups": [{"name": "Season 1", "episodes": [{"name": "One"}]}]}}]
+            self.assertEqual((len(json.loads(order()[1])[0]["episodes"]), waited), (1, [5, 10]), "a sync using up the limit is waited out")
+            answers[:] = [404]
+            self.assertEqual(json.loads(order()[1]), [], "MetaDB has none")
+            self.assertEqual(order()[0], 400, "MetaDB couldn't say: never shown as none")
 
         one = {"name": "Ninjago", "media": "tv", "id": "t5", "label": "Ninjago S15E18", "season": 16, "episode": 18}
         for bad in ({"season": None}, {"episode": 0}, {"season": "16"}, {"media": "movie"}):

@@ -479,7 +479,10 @@ function linkRow(t) {
     try {
       const plays = await api(url);
       body.replaceChildren(...linkBody(t, plays, numbers.get(t.id)));
-      if (t.media === "tv" && t.id && status.editable && !numbers.has(t.id)) await numbersOf(t).then((all) => body.replaceChildren(...linkBody(t, plays, all)), () => {});  // MetaDB busy: shown without
+      while (t.media === "tv" && t.id && status.editable && !numbers.has(t.id) && row.open && row.isConnected) {  // until MetaDB has answered
+        try { body.replaceChildren(...linkBody(t, plays, await numbersOf(t))); } catch (_) {}
+        if (!numbers.has(t.id)) await new Promise((done) => setTimeout(done, 15000));
+      }
     } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
   } }, h("summary", {},
     h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
@@ -506,8 +509,11 @@ function numberedBy(t, season) {
 const numbers = new Map();  // MetaDB's id -> its seasons on TMDB, and on TheTVDB with the TMDB episode each one is
 async function numbersOf(t) {
   if (!numbers.has(t.id)) {
-    const [show, tvdb] = await Promise.all([api(`/api/show?id=${t.id}`), api(`/api/order?id=${t.id}`).catch(() => [])]);  // not every show is on TheTVDB
-    numbers.set(t.id, { tmdb: new Map(show.seasons.map((x) => [x.season, x.episodes || 0])), tvdb: new Map(tvdb.map((x) => [x.season, x.episodes])) });
+    let why = "";
+    const [show, tvdb] = await Promise.all([api(`/api/show?id=${t.id}`), api(`/api/order?id=${t.id}`).catch((err) => { why = `TheTVDB's list couldn't be loaded (${err.message.replace(/\.$/, "")}): trying again.`; return []; })]);
+    const all = { tmdb: new Map(show.seasons.map((x) => [x.season, x.episodes || 0])), tvdb: new Map(tvdb.map((x) => [x.season, x.episodes])), again: !!why, why: why || (tvdb.length ? "" : "MetaDB has no TheTVDB list for this show.") };
+    if (why) return all;  // not kept: it's asked for again
+    numbers.set(t.id, all);
   }
   return numbers.get(t.id);
 }
@@ -526,6 +532,7 @@ function whose(season, plays, all) {
   const tmdb = all.tmdb.get(season) || 0, tvdb = (all.tvdb.get(season) || []).length, has = (n, who) => `${who} has ${n || "no"} episode${n === 1 ? "" : "s"}`;
   const like = (count, at) => plays.every((p) => { const [s, e] = onServer(p.label), x = at(p); return p.season === null ? e <= count : x && x[0] === s && x[1] === e; });  // null: not placed
   const isTmdb = like(tmdb, (p) => [p.season, p.episode]), isTvdb = like(tvdb, (p) => onTvdb(p, all));
+  if (all.why) return `${isTmdb ? "Matches TMDB" : "Doesn't match TMDB all the way"}: ${tmdb} episode${tmdb === 1 ? "" : "s"}. ${all.why}`;
   return `${isTmdb && isTvdb ? "Matches TMDB and TheTVDB" : isTvdb ? "Matches TheTVDB" : isTmdb ? "Matches TMDB" : "Matches neither all the way"}: ${
     tmdb === tvdb ? `${tmdb} episode${tmdb === 1 ? "" : "s"} on both` : `${has(tvdb, "TheTVDB")}, ${has(tmdb, "TMDB")}`}.`;
 }
@@ -539,11 +546,11 @@ function linkBody(t, plays, all) {
     h("div", { class: "wide" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "MetaDB"), tv ? [h("th", {}, "TheTVDB"), h("th", {}, "TMDB")] : null, h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
       const failed = ["skipped", "not_counted", "unaired", "uncountable"].includes(p.result), special = p.season === 0, there = p.season > 0 || special ? code(p.season, p.episode) : "–";
       const s = tv ? onServer(p.label)[0] || 0 : 0, tvdb = tv && all && p.id === t.id ? onTvdb(p, all) : null;
-      const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;
+      const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : pick ? h("span", { class: "muted" }, "Looking up its episodes on TMDB and TheTVDB… ") : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;
       season = s || season;
       return [head, h("tr", {}, h("td", {}, tv ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
         h("td", {}, failed ? "–" : tv ? there : t.title, p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
-        tv ? [h("td", {}, all ? (tvdb ? code(...tvdb) : "–") : ""), h("td", {}, there, special ? h("small", { class: "muted" }, " special") : null)] : null,
+        tv ? [h("td", {}, all && !all.again ? (tvdb ? code(...tvdb) : "–") : ""), h("td", {}, there, special ? h("small", { class: "muted" }, " special") : null)] : null,
         h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
           status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, year: t.server_year, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : tv ? EPISODE_BY[p.by] || p.by : "Same as the title"))];
     }).filter(Boolean))))].filter(Boolean);
