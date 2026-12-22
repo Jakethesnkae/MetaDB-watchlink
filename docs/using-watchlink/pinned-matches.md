@@ -1,52 +1,56 @@
 ---
-description: Tell Watchlink which MetaDB title a show or movie is.
+description: Tell Watchlink exactly what a play is, one at a time.
 ---
 
-# Pinned matches
+# Matching by hand
 
-A pin tells Watchlink which MetaDB title a show or movie is, so it stops guessing. Pins are used before anything else.
+The top of the **Matching** tab lists every play Watchlink couldn't place on MetaDB, one row each. Press **Match** and pick what it is. You never have to: Watchlink also tries them again by itself after every update, and once a day.
 
-Use one when a play is:
-
-* **Skipped:** your server matched the show wrong, or has no IDs for it, so Watchlink couldn't find it on MetaDB.
-* **On the wrong title:** a remake, or an older show with the same name.
-
-## Pin a match
+## Match an episode
 
 {% stepper %}
 {% step %}
-### Start from History
+### Press Match
 
-Find the skipped play and press **Pin a match**. The Matches page opens with the title filled in, exactly as your server names it.
+On the **Matching** tab, or next to a skipped or not-counted play in **History**.
 {% endstep %}
 
 {% step %}
-### Find the right title on MetaDB
+### Find the show
 
-Open the show or movie on metadb.net and copy its ID from the address: `t87` for a show, `m1042` for a movie. These work too:
-
-| ID | Example |
-| --- | --- |
-| MetaDB | `t87`, `m1042` |
-| TMDB | `1399` |
-| TheTVDB | `tvdb-121361` |
-| AniDB | `anidb-1` |
-| IMDb | `imdb-tt0944947` |
+If Watchlink already knows the show, its episodes open straight away. If it's the wrong show, or none, search by title and click the right one.
 {% endstep %}
 
 {% step %}
-### Press Pin
+### Pick the season and episode
 
-Every play of that title from now on goes to the MetaDB title you chose.
+The same episode number is highlighted, if the season has it. Click the right episode. It's sent to MetaDB straight away, with the date you watched it.
 {% endstep %}
 {% endstepper %}
 
+That matches this one episode only. To use the show for everything with that name on your server, press **All of … is this show** instead: Watchlink then works out the episodes itself.
+
+## Match a movie
+
+Press **Match**, search if needed, and click the movie.
+
+## Fix a wrong title
+
+Under **How everything is matched** (see [Matching](matching.md#see-how-everything-was-matched)), open the title and press **Wrong title?**. It's used from the next play on.
+
+## Your matches
+
+Everything you've matched is listed under **Your matches**. **Remove** takes one off the list. It doesn't remove the play from MetaDB.
+
 {% hint style="info" %}
-A pin only affects plays from now on. To redo plays already skipped, delete `state.json` in your config folder and Watchlink imports again. Plays already on MetaDB aren't doubled.
+* MetaDB counts progress, so logging an episode also logs the earlier ones it doesn't have yet.
+* Specials aren't offered, because MetaDB doesn't count them.
+* A match doesn't move plays already logged on a wrong title. Remove those on MetaDB.
+* You need a web UI password to match (see [The web UI](web-ui.md)).
 {% endhint %}
 
-## Pin or fix on the server?
+## Match here or fix it on the server?
 
-Fixing the match on your media server ("Fix Match" in Plex, "Identify" in Jellyfin and Emby) is usually better: the server then has the right IDs, for Watchlink and everything else. Pins are for when that isn't possible, or the server keeps getting it wrong.
+If your server has the whole show wrong, fixing it there ("Fix Match" in Plex, "Identify" in Jellyfin and Emby) is better: future plays then have the right IDs, for Watchlink and everything else.
 
-Pins are kept in `matches.json` in your config folder. Remove one on the Matches page.
+Matches are kept in `matches.json` in your config folder.

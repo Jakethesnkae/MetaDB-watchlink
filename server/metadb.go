@@ -103,6 +103,10 @@ type Title struct {
 		SeasonNumber *int `json:"season_number"`
 		EpisodeCount int  `json:"episode_count"`
 	} `json:"seasons"`
+	ExternalIDs struct { // only passed on, so any shape will do
+		Imdb any `json:"imdb_id"`
+		Tvdb any `json:"tvdb_id"`
+	} `json:"external_ids"`
 	Genres []struct {
 		ID   int    `json:"id"`
 		Name string `json:"name"`

@@ -8,7 +8,8 @@
 //	      "aired": "2012-04-15", "episode_title": "The Night Lands",          (to find the TMDB episode)
 //	      "span": 0, "name": "Game of Thrones", "year": 2011,                 (more episodes in the file; to find the title)
 //	      "numbering": "tvdb-default",                                         (how the server numbers: see tmdbEpisode)
-//	      "ids": {"tmdb": 1399, "tvdb": 121361}}                               (the show's ids, for the anime fallback)
+//	      "ids": {"tmdb": 1399, "tvdb": 121361},                               (the show's ids, for the anime fallback)
+//	      "look": true}                                                        (only say how it's matched, and save nothing)
 //	{id} can be "search": the title is then found by anime sites' ids, else by name and year (see identify).
 //	POST /api/rating/{movie|tv}/{id}    {"score": 8.5, "rated_at": "…", "name", "year", "ids"}   (0.5 to 10; the newer rating wins)
 //	POST /api/watchlist/{movie|tv}/{id} {"added_at": "…", "name", "year", "ids"}   (skipped once you track the title)
@@ -102,6 +103,8 @@ type play struct {
 	numbering                   string
 	ids                         map[string]string
 	score                       float64 // a rating
+	look                        bool    // only say how it's matched: nothing is saved
+	titleBy                     string  // how the title was found (see titleBy)
 }
 
 // when names each action's date in the request body.
@@ -179,6 +182,9 @@ func readPlay(action, media string, body map[string]json.RawMessage) (*play, err
 	}
 	p.year, p.span = number("year", 1870, 2100), number("span", 0, 50)
 	if p.numbering = text("numbering", 20); p.numbering != "" && !numberings[p.numbering] {
+		ok = false
+	}
+	if raw, set := body["look"]; set && json.Unmarshal(raw, &p.look) != nil {
 		ok = false
 	}
 	if raw, set := body["ids"]; set && string(raw) != "null" {
@@ -279,11 +285,12 @@ func (s *server) keep(action, media, ref, key string, p *play) (map[string]any, 
 
 // findTitle: the title a request names, by MetaDB's ids, else anime sites' ids, else name and year.
 func findTitle(media, ref, key string, p *play) (*Title, error) {
+	p.titleBy = titleBy(ref)
 	if ref == "search" { // no TMDB, IMDb, TheTVDB or AniDB id: anime sites' ids, else the title
 		tmdbID, ids := fromAnimeSites(media, p.ids)
 		p.ids = ids
 		if tmdbID != 0 {
-			ref = strconv.Itoa(tmdbID)
+			ref, p.titleBy = strconv.Itoa(tmdbID), "anime-sites"
 		} else if found, err := identify(media, p.name, p.year, p.aired, key); err != nil {
 			return nil, err
 		} else {
@@ -297,9 +304,25 @@ func findTitle(media, ref, key string, p *play) (*Title, error) {
 		if hit == nil || hit.Skip {
 			return nil, err
 		}
+		p.titleBy = "anime-sites"
 		t, err = title(media, strconv.Itoa(hit.TmdbID), key)
 	}
 	return t, err
+}
+
+// titleBy: what a title was found by: "tmdb", "imdb", "tvdb", "anidb" or "metadb" (that id), "name" (searched by name and
+// year) or "anime-sites" (AniBridge's mappings or animeApi).
+func titleBy(ref string) string {
+	if ref == "search" {
+		return "name"
+	}
+	if site, _, ok := strings.Cut(ref, "-"); ok {
+		return site
+	}
+	if strings.HasPrefix(ref, "t") || strings.HasPrefix(ref, "m") {
+		return "metadb"
+	}
+	return "tmdb"
 }
 
 // place finds the title and TMDB episode for a play and logs it.
@@ -309,12 +332,16 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 		return nil, err
 	}
 	season, episode, unplaced := p.season, p.episode, ""
+	episodeBy := "" // "tvdb-order", "date", "title", "anibridge", or "number" (kept as the server numbers it)
+	if media == "tv" {
+		episodeBy = "number"
+	}
 	if media == "tv" && t.TmdbID != 0 {
-		ps, pe, placed, err := tmdbEpisode(t, key, season, episode, p.aired, p.epTitle, p.numbering)
+		ps, pe, by, err := tmdbEpisode(t, key, season, episode, p.aired, p.epTitle, p.numbering)
 		if err != nil {
 			return nil, err
 		}
-		if !placed && isAnime(t) { // MetaDB's own matching couldn't: AniBridge, for anime only
+		if by == "" && isAnime(t) { // MetaDB's own matching couldn't: AniBridge, for anime only
 			if hit := mapNumbering("tv", descriptors("tv", p.ids, season, p.numbering), episode); hit != nil && hit.Skip {
 				unplaced = "AniBridge's mappings say it has no TMDB counterpart"
 			} else if hit != nil {
@@ -323,24 +350,41 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 						return nil, err
 					}
 				}
-				ps, pe, placed = hit.Season, hit.Episode, true
+				ps, pe, by = hit.Season, hit.Episode, "anibridge"
 			}
 		}
-		if placed {
-			season, episode = ps, pe
+		if by != "" {
+			season, episode, episodeBy = ps, pe, by
 		} else if p.numbering == "anidb" && unplaced == "" {
 			unplaced = "it's numbered by AniDB (every season from 1) and nothing placed it on TMDB: no air date, no mapping"
+		} else if unplaced == "" {
+			extra, err := onlyOnTvdb(t, key, season, episode, p.numbering)
+			if err != nil {
+				return nil, err
+			}
+			if extra {
+				unplaced = "TheTVDB has this episode but TMDB doesn't, so it isn't counted"
+			}
 		}
 	}
 	out := about(t)
 	out["id"] = t.ID
+	matched := map[string]any{"title_by": p.titleBy, "tmdb": t.TmdbID, "imdb": t.ExternalIDs.Imdb, "tvdb": t.ExternalIDs.Tvdb}
+	out["matched"] = matched
 	if unplaced != "" {
 		out["progress"], out["note"] = nil, unplaced
 		return out, nil
 	}
-	progress, err := markWatched(key, media, t, season, episode, p.at, p.span)
-	if err != nil {
-		return nil, err
+	if media == "tv" {
+		matched["episode_by"], matched["season"], matched["episode"] = episodeBy, season, episode
+	}
+	var progress *int
+	if n, _, _ := facts(media, t, season, episode, p.span); !p.look {
+		if progress, err = markWatched(key, media, t, season, episode, p.at, p.span); err != nil {
+			return nil, err
+		}
+	} else if n > 0 {
+		progress = &n
 	}
 	out["progress"] = progress
 	if progress == nil {

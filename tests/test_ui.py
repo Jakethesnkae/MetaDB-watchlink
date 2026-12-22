@@ -1,6 +1,7 @@
 """The web UI's API, and the bot's behaviour behind it (no media servers or database needed)."""
 
 import base64
+import io
 import json
 import os
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -134,14 +136,82 @@ class UI(unittest.TestCase):
         self.start("pw")
         bad = self.call("/api/matches", {"matches": [{"name": "Frieren", "media": "tv", "id": "frieren"}]}, password="pw")
         self.assertEqual(bad[0], 400)
+        before = bot.iso(datetime.now(timezone.utc))
         ok = self.call("/api/matches", {"matches": [{"name": "Sousou no Frieren", "media": "tv", "id": "t209867"}]}, password="pw")
         self.assertEqual(ok[0], 200)
+        self.assertTrue(bot.WAKE.is_set() and bot.MATCHED["at"] >= before, "what it may fix is tried again straight away")
         play = {"media": "tv", "ids": {}, "name": "Sousou no Frieren!", "season": 1, "episode": 1, "at": None, "label": "Frieren S01E01"}
         with mock.patch.object(bot, "log"):
             self.assertEqual(bot.send("https://w", "mdb_x", play, dry_run=True), ("preview", "would be sent, matched by id t209867", None, None))
             self.assertEqual(bot.send("https://w", "mdb_x", {**play, "media": "movie"}, dry_run=True)[1], "would be sent, matched by title: Sousou no Frieren!",
                              "a show's pin isn't a movie's")
 
+
+    def test_links(self):
+        self.start("pw")
+        play = {"id": "t1", "season": 16, "episode": 1, "by": "title", "why": ""}
+        titles = {"tv:Ninjago": {"media": "tv", "name": "Ninjago", "id": "t1", "title_by": "tvdb", "links": {"tmdb": 5}, "plays": {
+            "Ninjago S15E17": {**play, "result": "logged", "watched": "2024-07-19T00:00:00Z"}, "Ninjago S15E18": {**play, "result": "skipped", "watched": None}}},
+            "movie:Heat:1995": {"media": "movie", "name": "Heat", "plays": {"Heat": {"result": "logged", "watched": "2025-01-01T00:00:00Z"}}}}
+        with mock.patch.dict(bot.LINKS, {"me:plex:x": titles}, clear=True):
+            self.assertEqual([(t["name"], t["plays"], t["failed"]) for t in json.loads(self.call("/api/links", password="pw")[1])], [("Heat", 1, 0), ("Ninjago", 2, 1)], "newest first")
+            self.assertEqual([p["label"] for p in json.loads(self.call("/api/links?source=me:plex:x&key=tv:Ninjago", password="pw")[1])], ["Ninjago S15E18", "Ninjago S15E17"])
+            self.assertEqual(json.loads(self.call("/api/links?source=no&key=no", password="pw")[1]), [])
+
+    def test_matching_one_episode(self):
+        self.start("pw")
+        bot.EVENTS[:] = [{"source": "s", "media": "tv", "label": f"Ninjago S15E{n}", "name": "Ninjago", "result": r}
+                         for n, r in ((18, "not_counted"), (19, "skipped"), (19, "logged"), (18, "not_counted"), (18, "preview"), (20, "skipped"))]
+        self.assertEqual([e["label"] for e in json.loads(self.call("/api/unplaced", password="pw")[1])], ["Ninjago S15E20", "Ninjago S15E18"],
+                         "each one once, and not the one logged since")
+
+        api = {"/search/tv": {"results": [{"id": "t5", "name": "Ninjago", "first_air_date": "2012-01-14", "poster_path": "/n.jpg", "overview": "x"}]},
+               "/tv/t5": {"id": "t5", "name": "Ninjago", "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 16, "name": "Crystalized", "episode_count": 30}]},
+               "/tv/t5/season/16": {"episodes": [{"episode_number": 18, "name": "The Coming of the King", "air_date": "2022-10-01"}]}}
+        asked = []
+
+        def get_json(url, headers, params=None):
+            asked.append(headers["Authorization"])
+            path = url.removeprefix("https://metadb.net/api/v1")
+            if path not in api:
+                raise urllib.error.HTTPError(url, 404, "", {}, None)
+            return api[path]
+        with mock.patch.object(bot, "get_json", get_json):
+            self.assertEqual(self.call("/api/search?media=tv&q=ninjago")[0], 401, "it uses the API key: never without the password")
+            get = lambda path: json.loads(self.call(path, password="pw")[1])  # noqa: E731
+            self.assertEqual(get("/api/search?media=tv&q=ninjago"), [{"id": "t5", "title": "Ninjago", "year": "2012", "poster_path": "/n.jpg"}])
+            self.assertEqual(get("/api/show?id=t5")["seasons"], [{"season": 16, "name": "Crystalized", "episodes": 30}], "no specials: MetaDB doesn't count them")
+            self.assertEqual(get("/api/season?id=t5&season=16"), [{"episode": 18, "name": "The Coming of the King", "aired": "2022-10-01"}])
+            self.assertEqual(get("/api/show?id=t6"), {"error": "MetaDB doesn't have that."})
+            for bad in ("/api/show?id=../me", "/api/season?id=t5&season=x", "/api/search?media=me&q=x", "/api/search?media=tv&q="):
+                self.assertEqual(self.call(bad, password="pw")[0], 400, bad)
+        self.assertEqual(set(asked), {"Bearer mdb_secretkey"})
+
+        one = {"name": "Ninjago", "media": "tv", "id": "t5", "label": "Ninjago S15E18", "season": 16, "episode": 18}
+        for bad in ({"season": None}, {"episode": 0}, {"season": "16"}, {"media": "movie"}):
+            self.assertEqual(self.call("/api/matches", {"matches": [{**one, **bad}]}, password="pw")[0], 400, bad)
+        everything = {"name": "Ninjago", "media": "tv", "id": "t9"}
+        self.assertEqual(self.call("/api/matches", {"matches": [everything, one, {"name": "\u9b3c\u6ec5", "media": "tv", "id": "t7"}]}, password="pw")[0], 200)
+
+        sent = []
+
+        class Answer(io.BytesIO):
+            headers = {}
+
+        def urlopen(req, timeout=None):
+            sent.append((req.full_url, json.loads(req.data)))
+            return Answer(b'{"id": "t5", "progress": 200}')
+        play = {"media": "tv", "ids": {"tvdb": "1"}, "name": "Ninjago", "season": 15, "episode": 18, "label": "Ninjago S15E18", "aired": "2022-09-17",
+                "episode_title": "x", "numbering": "tvdb-default", "at": datetime(2024, 7, 19, tzinfo=timezone.utc)}
+        with mock.patch.object(bot, "log"), mock.patch.object(bot.urllib.request, "urlopen", urlopen):
+            self.assertEqual(bot.send("http://w", "mdb_x", play, False)[0], "logged")
+            bot.send("http://w", "mdb_x", {**play, "episode": 19, "label": "Ninjago S15E19"}, False)
+        self.assertEqual(sent[0][0], "http://w/api/watched/tv/t5")
+        self.assertEqual({k: sent[0][1].get(k) for k in ("season", "episode", "numbering", "aired", "ids", "watched_at")},
+                         {"season": 16, "episode": 18, "numbering": "tmdb", "aired": None, "ids": {}, "watched_at": "2024-07-19T00:00:00Z"},
+                         "exactly the episode picked, on the day it was watched")
+        self.assertEqual((sent[1][0], sent[1][1]["season"], sent[1][1]["episode"]), ("http://w/api/watched/tv/t9", 15, 19), "the others: the show's match")
+        self.assertEqual(bot.pinned({"media": "tv", "name": "\u9b3c\u6ec5", "label": ""})["id"], "t7", "a title in any script")
 
     def test_library(self):
         self.start()

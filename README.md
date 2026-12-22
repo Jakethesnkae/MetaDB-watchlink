@@ -8,7 +8,7 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 - **Keeps syncing** new plays every few minutes after that
 - **Several people**: one profile per person, each to their own MetaDB account
 - **Its own matching, nothing to install**: no agents or plugins on your media server; anime and any numbering land on the right TMDB episode
-- **Web UI**: dashboard, your synced anime, TV shows and movies, history of every play and why, pinned matches, logs and settings, on port 8091
+- **Web UI**: dashboard, your synced anime, TV shows and movies, history of every play and why, matching by hand, logs and settings, on port 8091
 - **Dry run** to see what would be sent before anything is
 - **Docker**, set up with one config file
 
@@ -36,10 +36,11 @@ Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo
 
 **Which title.** It uses the TMDB, TheTVDB, IMDb or AniDB ID from your server's own metadata (AniDB through Jellyfin's AniDB plugin). A title known only by AniList, MyAnimeList, Kitsu or SIMKL IDs (Emby's, Jellyfin's and Silo's anime plugins) is found through [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (AniList, MyAnimeList), then [animeApi](https://github.com/nattadasu/animeApi) (all four). Without one (an unmatched item, a local or third-party agent), it searches MetaDB by title and year. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year. Anything unproven is skipped and named in the log, never guessed.
 
-**Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, AniDB-style entries per season. Two things find the TMDB episode, both from MetaDB's own data:
+**Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, AniDB-style entries per season. Three things find the TMDB episode, all from MetaDB's own data:
 
 - **TheTVDB's numbering**, through MetaDB's episode orders, which match every TheTVDB episode to its TMDB one. Plex says which order each show or library uses (TheTVDB aired, DVD or absolute, or TheMovieDB). For Emby, Jellyfin and Silo, set `numbering` in the config (`tvdb` if Sonarr names your files). MetaDB has these orders when TheTVDB is switched on for it.
 - **The air date**, which doesn't change between databases: the TMDB episode that aired the same day, in MetaDB's season lists.
+- **The title**, when neither of those finds it: the one TMDB episode with the same title ("Episode 5" and the like don't count as titles). TheTVDB and TMDB sometimes disagree on both the season and the date.
 
 Numbered by a TheTVDB order, the order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless the server numbers by TMDB).
 
@@ -49,7 +50,7 @@ Numbered by a TheTVDB order, the order goes first and the air date backs it up. 
 | --- | --- |
 | TheTVDB splits a season TMDB keeps whole (TheTVDB S03E01 is TMDB S02E06) | MetaDB's TheTVDB order translates it, with or without an air date |
 | Absolute numbering (Plex set to TheTVDB absolute, or `numbering = "tvdb-absolute"`) | MetaDB's absolute order translates it |
-| An episode TheTVDB has but TMDB doesn't | The air date, else not counted |
+| An episode TheTVDB has but TMDB doesn't | The air date, else not counted; the episodes after it still land on the right TMDB ones |
 | Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03; without one, AniBridge's mappings |
 | Anime TMDB and TheTVDB split differently, with MetaDB's TheTVDB orders off | AniBridge's mappings, if no air date matched |
 | An anime episode AniBridge says has no TMDB counterpart | Not counted |
@@ -112,12 +113,12 @@ Open `http://<the machine running the bot>:8091`. It works on a phone too.
 | Dashboard | Totals, each server's status (how far it's got, errors, when it last checked), the latest plays, **Sync now** and **Preview** (a dry run you can look through) |
 | Anime, TV shows, Movies | Everything synced, as posters, with episodes watched and when you last watched. Anime holds anime shows and movies (animation from Japan, by TMDB's genres, language and country); the others hold the rest |
 | History | Every play: logged, not counted or skipped, and why, with a link to the title on MetaDB. Filter and search it |
-| Matches | Pin a title the bot skips or gets wrong to the right MetaDB title. **Pin a match** on a skipped play in History fills it in |
+| Matching | What couldn't be placed, one by one: press **Match** and pick the title and episode on MetaDB. Below it, how every title and episode was matched, and its pages on MetaDB, TMDB, TheTVDB and IMDb |
 | Logs | The bot's last 1,000 log lines |
 | Settings | Edit `config.toml`; it's checked before it's saved |
 | About | What it does and how it matches |
 
-Set `ui_password` in `config.toml` to use Sync now, Preview, Matches and Settings; the UI then opens on a login page, and signing in keeps you in for 30 days (changing the password signs everyone out; **Sign out** is at the bottom of the sidebar). Without a password the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History, the library and pinned matches are kept in `config/events.json`, `config/library.json` and `config/matches.json`. The library fills as plays are logged; to fill it with what was synced before, delete `config/state.json` and the bot imports again (plays already logged don't change).
+Set `ui_password` in `config.toml` to use Sync now, Preview, Matching and Settings; the UI then opens on a login page, and signing in keeps you in for 30 days (changing the password signs everyone out; **Sign out** is at the bottom of the sidebar). Without a password the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History, the library and pinned matches are kept in `config/events.json`, `config/library.json` and `config/matches.json`. The library fills as plays are logged; to fill it with what was synced before, delete `config/state.json` and the bot imports again (plays already logged don't change).
 
 ### Config
 

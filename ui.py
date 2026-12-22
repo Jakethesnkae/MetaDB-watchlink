@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -68,15 +69,83 @@ def save_matches(matches):
     for m in matches:
         if not isinstance(m, dict) or m.get("media") not in ("tv", "movie") or not bot.plain(m.get("name")) or len(str(m["name"])) > 300:
             return "Each match needs a title and whether it's a show or a movie."
+        episode = {}
+        if m.get("label"):  # one episode, not the whole title
+            episode = {k: m.get(k) for k in ("label", "season", "episode")}
+            if m["media"] != "tv" or not isinstance(m["label"], str) or len(m["label"]) > 400 or not all(
+                    type(episode[k]) is int and 1 <= episode[k] <= 99999 for k in ("season", "episode")):
+                return "A match for one episode needs its season and episode on MetaDB."
         mid = str(m.get("id") or "").strip()
         if not bot.MATCH_ID_RE.match(mid):
             return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189, anidb-9541 or imdb-tt0944947."
-        clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid})
+        clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid, **episode})
     tmp = bot.MATCHES_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(clean, f, indent=2)
     os.replace(tmp, bot.MATCHES_FILE)
+    bot.MATCHED["at"] = bot.iso(bot.datetime.now(bot.timezone.utc))  # what this may fix is tried again now
+    bot.WAKE.set()
     return None
+
+
+def metadb(path, params=None):
+    """MetaDB's API, with the first profile's key: for finding a title to match by hand."""
+    cfg = bot.CURRENT["cfg"]
+    if not cfg.get("profiles"):
+        raise ValueError("Fill in config.toml first.")
+    try:
+        return bot.get_json(str(cfg.get("metadb_url") or "https://metadb.net").rstrip("/") + "/api/v1" + path,
+                            {"Authorization": f"Bearer {cfg['profiles'][0]['metadb_api_key']}"}, params)
+    except bot.urllib.error.HTTPError as e:
+        raise ValueError({401: "MetaDB refused the API key.", 404: "MetaDB doesn't have that.",
+                          429: "MetaDB is busy: try again in a few seconds."}.get(e.code, f"MetaDB answered {e.code}.")) from None
+    except OSError:
+        raise ValueError("MetaDB can't be reached.") from None
+
+
+def find(path, q):
+    """/api/search?media=&q=, /api/show?id= (its seasons) and /api/season?id=&season= (its episodes)."""
+    if path == "/api/search":
+        media, words = q.get("media"), q.get("q", "").strip()[:200]
+        if media not in ("tv", "movie") or not words:
+            raise ValueError("Type a title to search for.")
+        return [{"id": r["id"], "title": r.get("name") or r.get("title"), "year": (r.get("first_air_date") or r.get("release_date") or "")[:4],
+                 "poster_path": r.get("poster_path")} for r in metadb(f"/search/{media}", {"q": words}).get("results") or [] if r.get("id")][:20]
+    if not re.fullmatch(r"t?\d{1,15}", q.get("id", "")):
+        raise ValueError("Which show?")
+    if path == "/api/show":
+        t = metadb(f"/tv/{q['id']}")
+        return {"id": t["id"], "title": t.get("name"), "seasons": [{"season": s["season_number"], "name": s.get("name"), "episodes": s.get("episode_count")}
+                                                                  for s in t.get("seasons") or [] if s.get("season_number")]}  # MetaDB doesn't count specials
+    if not re.fullmatch(r"\d{1,5}", q.get("season", "")):
+        raise ValueError("Which season?")
+    return [{"episode": e["episode_number"], "name": e.get("name"), "aired": e.get("air_date")}
+            for e in metadb(f"/tv/{q['id']}/season/{q['season']}").get("episodes") or [] if e.get("episode_number")]
+
+
+def unplaced():
+    """Each play that couldn't be placed, once, the newest first."""
+    with bot.LOCK:
+        events = bot.EVENTS[::-1]
+    out, seen = [], set()
+    for e in events:
+        key = (e["source"], e["media"], e["label"])
+        if e["result"] != "preview" and key not in seen:
+            seen.add(key)
+            if e["result"] in bot.FAILED:
+                out.append(e)
+    return out
+
+
+def links(source=None, key=None):
+    """What everything was matched to: each title, or with source and key, one title's plays."""
+    with bot.LOCK:
+        if source is not None:
+            return [{"label": label, **p} for label, p in bot.LINKS.get(source, {}).get(key, {}).get("plays", {}).items()][::-1]
+        return sorted(({**{k: v for k, v in t.items() if k != "plays"}, "source": sid, "key": k2, "plays": len(t["plays"]),
+                        "failed": sum(p["result"] in bot.FAILED for p in t["plays"].values()), "poster_path": bot.LIBRARY.get(t.get("id"), {}).get("poster_path"),
+                        "watched": max((p["watched"] or "" for p in t["plays"].values()), default="")}
+                       for sid, titles in bot.LINKS.items() for k2, t in titles.items()), key=lambda t: t["watched"], reverse=True)
 
 
 def save_config(text):
@@ -163,8 +232,19 @@ class Handler(BaseHTTPRequestHandler):
         # app holds no data (it asks the API, which checks the cookie) and goes to /login when the API says so.
         if u.path in ("/", "/login"):
             return self.answer(200, PAGE if u.path == "/" else LOGIN, "text/html; charset=utf-8")
-        if not self.allowed(changes=u.path == "/api/config"):
+        finding = u.path in ("/api/search", "/api/show", "/api/season")
+        if not self.allowed(changes=finding or u.path == "/api/config"):
             return
+        if finding:
+            try:
+                return self.answer(200, find(u.path, {k: v[0] for k, v in parse_qs(u.query).items()}))
+            except ValueError as e:
+                return self.answer(400, {"error": str(e)})
+        if u.path == "/api/unplaced":
+            return self.answer(200, unplaced())
+        if u.path == "/api/links":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            return self.answer(200, links(q.get("source"), q.get("key")))
         if u.path == "/api/status":
             return self.answer(200, status())
         if u.path == "/api/events":

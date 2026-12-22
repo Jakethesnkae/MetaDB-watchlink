@@ -153,8 +153,11 @@ var (
 	specialsName   = regexp.MustCompile(`(?i)^specials?$`)
 )
 
+// unlinked: in an orderMap, an episode the order lists that MetaDB found no TMDB episode for.
+var unlinked = [2]int{-1, -1}
+
 // orderMap: {(season, episode) in an order: TMDB's (season, episode)}. An absolute order is one long season 1; others
-// are grouped by season ("Season 2", "Specials"), numbered by position. Episodes not matched to TMDB are left out.
+// are grouped by season ("Season 2", "Specials"), numbered by position. Episodes not matched to TMDB are unlinked.
 func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 	if absolute {
 		all := OrderGroup{Name: "Season 1"}
@@ -176,6 +179,7 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 			continue // a group that isn't a season: no numbers to map from
 		}
 		for i, e := range g.Episodes {
+			out[[2]int{season, i + 1}] = unlinked
 			if e.Season != nil && e.Episode != nil {
 				out[[2]int{season, i + 1}] = [2]int{*e.Season, *e.Episode}
 			}
@@ -186,8 +190,9 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 
 // tmdbEpisode: TMDB's (season, episode) for a play. Numbered by a TheTVDB order: that order first, then the air date.
 // Otherwise the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless
-// the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date only. ok false: not placed.
-func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, ok bool, err error) {
+// the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date. Last, the episode's title,
+// if only one has it (TheTVDB and TMDB can disagree on both the season and the date). by: how it was found; empty if it wasn't.
+func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, by string, err error) {
 	byDate := func() (int, int, bool, error) {
 		if aired == "" {
 			return 0, 0, false, nil
@@ -205,21 +210,94 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 			return 0, 0, false, err
 		}
 		p, ok := m[[2]int{season, episode}]
-		return p[0], p[1], ok, nil
+		return p[0], p[1], ok && p != unlinked, nil
 	}
+	byTitle := func() (int, int, bool, error) {
+		if name := plainFold(epTitle); name == "" || genericTitle.MatchString(name) {
+			return 0, 0, false, nil
+		}
+		eps, err := episodes(t, key)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		s, e, ok := matchTitle(eps, epTitle)
+		return s, e, ok, nil
+	}
+	type step struct {
+		by   string
+		find func() (int, int, bool, error)
+	}
+	date, name := step{"date", byDate}, step{"title", byTitle}
+	order := func(o string) step {
+		return step{"tvdb-order", func() (int, int, bool, error) { return byOrder(o) }}
+	}
+	steps := []step{date, order("tvdb-default"), name}
 	switch {
 	case numbering == "anidb":
-		return byDate()
+		steps = []step{date, name}
 	case strings.HasPrefix(numbering, "tvdb"):
-		if s, e, ok, err := byOrder(numbering); ok || err != nil {
-			return s, e, ok, err
+		steps = []step{order(numbering), date, name}
+	case numbering == "tmdb":
+		steps = []step{date}
+		if n, _, _ := facts("tv", t, season, episode, 0); n == 0 && season > 0 { // TMDB doesn't have that number after all
+			steps = append(steps, name)
 		}
-		return byDate()
 	}
-	if s, e, ok, err := byDate(); ok || err != nil || numbering == "tmdb" {
-		return s, e, ok, err
+	for _, step := range steps {
+		if s, e, ok, err := step.find(); err != nil {
+			return 0, 0, "", err
+		} else if ok {
+			return s, e, step.by, nil
+		}
 	}
-	return byOrder("tvdb-default")
+	return 0, 0, "", nil
+}
+
+// genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12".
+var genericTitle = regexp.MustCompile(`^(episode|ep|part|chapter)?\d*$`)
+
+// matchTitle: TMDB's (season, episode) for the only episode with that title; a special only if no regular one has it.
+func matchTitle(eps []Episode, name string) (s, e int, ok bool) {
+	plain := plainFold(name)
+	for _, specials := range []bool{false, true} {
+		var found []Episode
+		for _, ep := range eps {
+			if (ep.Season == 0) == specials && plainFold(ep.Name) == plain {
+				found = append(found, ep)
+			}
+		}
+		if len(found) > 0 {
+			return found[0].Season, found[0].Episode, len(found) == 1
+		}
+	}
+	return 0, 0, false
+}
+
+// onlyOnTvdb: for an episode nothing placed, whether its plain number would log another one: TheTVDB's order lists it
+// unlinked, and the TMDB episode that number lands on is a different episode there. (Unlinked alone proves nothing:
+// MetaDB also leaves one unlinked when TheTVDB's and TMDB's dates and titles disagree. And a number TheTVDB doesn't
+// list isn't TheTVDB's.)
+func onlyOnTvdb(t *Title, key string, season, episode int, numbering string) (bool, error) {
+	if numbering == "tmdb" || numbering == "anidb" {
+		return false, nil
+	}
+	if numbering == "" {
+		numbering = "tvdb-default"
+	}
+	n, _, _ := facts("tv", t, season, episode, 0)
+	if n == 0 {
+		return false, nil
+	}
+	order, err := tvdbOrder(t, numbering, key)
+	if err != nil || order[[2]int{season, episode}] != unlinked {
+		return false, err
+	}
+	for _, p := range order {
+		if p != unlinked && episodeNumber(t, p[0], p[1]) == n {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Finding a title with no ids: MetaDB's own search, proven by air dates. Plex, Emby, Jellyfin and Silo usually know

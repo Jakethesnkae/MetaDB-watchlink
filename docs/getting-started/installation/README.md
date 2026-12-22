@@ -12,7 +12,7 @@ ghcr.io/jakethesnkae/metadb-watchlink:latest
 
 It needs:
 
-* **A `/config` folder that persists.** Your settings, where each source is up to, the history and your pinned matches live there.
+* **A `/config` folder that persists.** Your settings, where each source is up to, the history and the matches you made live there.
 * **Port 8091** for the web UI.
 * **Network access** to your media servers, to `metadb.net`, and to GitHub and `animeapi.my.id` for the anime mappings.
 

@@ -68,4 +68,4 @@ It only matters for the first sync of each source. After that, Watchlink remembe
 
 * More servers or trackers: [Media servers](../configuration/media-servers.md), [Players and trackers](../configuration/players-and-trackers.md).
 * Other people on your Plex: [Several people](../configuration/several-people.md).
-* A play was skipped: [Pinned matches](../using-watchlink/pinned-matches.md).
+* A play was skipped: [Matching by hand](../using-watchlink/pinned-matches.md).

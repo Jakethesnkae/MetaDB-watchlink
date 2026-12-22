@@ -27,7 +27,7 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 | **Dashboard** | Totals, each source's status (how far it's got, errors, when it last checked), the latest plays, and the **Sync now** and **Preview** buttons |
 | **Anime, TV shows, Movies** | Everything synced, as posters, with episodes watched and when you last watched |
 | **History** | Every play: logged, not counted, skipped, rated or added to the watchlist, and why. Filter and search it |
-| **Matches** | Pin a title Watchlink skips or gets wrong to the right MetaDB title. See [Pinned matches](pinned-matches.md) |
+| **Matching** | [How each title and episode was matched](matching.md#see-how-everything-was-matched), and what it's linked to. What couldn't be placed is at the top: [pick it by hand](pinned-matches.md) |
 | **Logs** | Watchlink's last 1,000 log lines |
 | **Settings** | Edit `config.toml`. It's checked before it's saved |
 | **About** | What Watchlink does and how it matches |
@@ -47,8 +47,8 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 | Rated | A rating saved on MetaDB |
 | Watchlist | Added to your MetaDB watchlist |
 | Kept | MetaDB already had it: a newer rating, or the title is already being watched |
-| Not counted | Found the title, but not an episode TMDB counts: a special, or an episode TMDB doesn't list yet |
-| Skipped | Couldn't be matched for sure. The reason is shown; **Pin a match** fixes it |
+| Not counted | Found the title, but not an episode TMDB counts: a special, an episode only TheTVDB has, or one TMDB doesn't list yet |
+| Skipped | Couldn't be matched for sure. The reason is shown; **Match** fixes it |
 | Preview | What a dry run would have sent |
 
 ## The Anime page

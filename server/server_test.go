@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,9 +145,42 @@ func TestOrderMap(t *testing.T) {
 	e := func(s, n int) [2]*int { return [2]*int{ip(s), ip(n)} }
 	groups := []OrderGroup{group("Specials", e(0, 1)), group("Season 1", e(1, 1), e(1, 2)),
 		group("Season 2", [2]*int{nil, nil}, e(2, 1)), group("Story arcs", e(1, 1))}
-	eq(t, orderMap(groups, false), map[[2]int][2]int{{0, 1}: {0, 1}, {1, 1}: {1, 1}, {1, 2}: {1, 2}, {2, 2}: {2, 1}},
-		"unmatched episodes keep their place but aren't mapped; groups that aren't seasons are left out")
-	eq(t, orderMap(groups[1:3], true), map[[2]int][2]int{{1, 1}: {1, 1}, {1, 2}: {1, 2}, {1, 4}: {2, 1}}, "absolute: one long season 1")
+	eq(t, orderMap(groups, false), map[[2]int][2]int{{0, 1}: {0, 1}, {1, 1}: {1, 1}, {1, 2}: {1, 2}, {2, 1}: unlinked, {2, 2}: {2, 1}},
+		"unmatched episodes keep their place, unlinked; groups that aren't seasons are left out")
+	eq(t, orderMap(groups[1:3], true), map[[2]int][2]int{{1, 1}: {1, 1}, {1, 2}: {1, 2}, {1, 3}: unlinked, {1, 4}: {2, 1}}, "absolute: one long season 1")
+}
+
+func TestTmdbEpisodeByTitle(t *testing.T) { // Ninjago: TheTVDB's season 15 is TMDB's 16, dated differently
+	var show Title
+	json.Unmarshal([]byte(`{"id": "t777003", "tmdb_id": 777003, "number_of_episodes": 50, "seasons": [{"season_number": 14, "episode_count": 4},
+		{"season_number": 15, "episode_count": 16}, {"season_number": 16, "episode_count": 30}]}`), &show)
+	orders.put(orderKey{777003, "tvdb-default"}, map[[2]int][2]int{})
+	seasonsCache.put(777003, []Episode{{"2021-04-04", 15, 1, "A Big Splash"}, {"2022-05-20", 16, 5, "Quittin' Time"}, {"2022-10-01", 16, 18, "The Coming of the King"},
+		{"2022-10-01", 16, 19, "Recap"}, {"2022-10-01", 16, 20, "Recap"}, {"2022-10-01", 16, 21, "Episode 21"}, {"2022-01-01", 0, 1, "Quittin Time"}, {"2022-01-01", 0, 2, "Bloopers"}})
+	for _, c := range []struct {
+		season, episode         int
+		aired, title, numbering string
+		want                    [3]any
+	}{
+		{15, 18, "2022-09-17", "The Coming of the King", "tvdb-default", [3]any{16, 18, true}},
+		{15, 18, "", "the coming of the king!", "", [3]any{16, 18, true}},
+		{15, 5, "", "Quittin\u2019 Time", "tvdb-default", [3]any{16, 5, true}}, // the regular one, not the special
+		{15, 29, "", "Bloopers", "tvdb-default", [3]any{0, 2, true}},
+		{15, 18, "", "The Coming of the King", "tmdb", [3]any{16, 18, true}}, // TMDB's season 15 has 16
+		{15, 3, "", "The Coming of the King", "tmdb", [3]any{0, 0, false}},   // TMDB has S15E03: kept as sent
+		{15, 19, "", "Recap", "tvdb-default", [3]any{0, 0, false}},           // two of them
+		{15, 21, "", "Episode 21", "tvdb-default", [3]any{0, 0, false}},      // says nothing
+		{15, 22, "", "", "tvdb-default", [3]any{0, 0, false}},
+	} {
+		s, e, by, err := tmdbEpisode(&show, "k", c.season, c.episode, c.aired, c.title, c.numbering)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if by == "" {
+			s, e = 0, 0
+		}
+		eq(t, [3]any{s, e, by != ""}, c.want, fmt.Sprintf("S%02dE%02d %q %q", c.season, c.episode, c.title, c.numbering))
+	}
 }
 
 func TestTmdbEpisodeOrder(t *testing.T) {
@@ -154,11 +188,11 @@ func TestTmdbEpisodeOrder(t *testing.T) {
 	orders.put(orderKey{777001, "tvdb-default"}, map[[2]int][2]int{{3, 1}: {2, 6}})
 	seasonsCache.put(777001, []Episode{{"2012-05-13", 2, 7, ""}})
 	te := func(s, e int, aired, numbering string) [3]any {
-		a, b, ok, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
+		a, b, by, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return [3]any{a, b, ok}
+		return [3]any{a, b, by != ""}
 	}
 	eq(t, te(3, 1, "2012-05-13", "tvdb-default"), [3]any{2, 6, true}, "TheTVDB numbering: its order first")
 	eq(t, te(3, 1, "2012-05-13", ""), [3]any{2, 7, true}, "unknown numbering: the air date first")
@@ -166,6 +200,78 @@ func TestTmdbEpisodeOrder(t *testing.T) {
 	eq(t, te(3, 1, "", "tmdb")[2], false, "numbered by TMDB: kept as sent")
 	eq(t, te(2, 7, "2012-05-13", "tvdb-default"), [3]any{2, 7, true}, "not in the order: the air date")
 	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
+}
+
+func TestOnlyOnTvdb(t *testing.T) { // TheTVDB: 14 episodes in seasons 1 and 2; TMDB: 12. Extra: S01E13-14 and S02E05-06.
+	var show Title
+	json.Unmarshal([]byte(`{"id": "t777002", "tmdb_id": 777002, "number_of_episodes": 24, "seasons": [{"season_number": 0, "episode_count": 3},
+		{"season_number": 1, "episode_count": 12}, {"season_number": 2, "episode_count": 12}]}`), &show)
+	order := map[[2]int][2]int{{0, 1}: {0, 1}}
+	for e := 1; e <= 12; e++ {
+		order[[2]int{1, e}] = [2]int{1, e}
+		if e < 5 {
+			order[[2]int{2, e}] = [2]int{2, e}
+		} else {
+			order[[2]int{2, e + 2}] = [2]int{2, e}
+		}
+	}
+	for _, x := range [][2]int{{1, 13}, {1, 14}, {2, 5}, {2, 6}} {
+		order[x] = unlinked
+	}
+	order[[2]int{1, 3}] = unlinked // on TMDB too, but MetaDB couldn't link it: another date and title
+	orders.put(orderKey{777002, "tvdb-default"}, order)
+	titles.put([2]string{"tv", "777002"}, &show)
+	seasonsCache.put(777002, []Episode{{"2020-01-01", 1, 1, ""}})
+	for _, c := range []struct {
+		season, episode int
+		numbering       string
+		want            bool
+	}{
+		{1, 13, "tvdb-default", true}, {1, 14, "tvdb-default", true}, {2, 5, "tvdb-default", true}, {2, 6, "tvdb-default", true},
+		{2, 5, "", true}, {2, 5, "tmdb", false}, {1, 3, "tvdb-default", false}, {2, 13, "tvdb-default", false}, // past TMDB's season: not counted anyway
+		{2, 5, "tvdb-dvd", false}, {1, 15, "tvdb-default", false}, // not in TheTVDB's order: numbered some other way
+	} {
+		orders.put(orderKey{777002, "tvdb-dvd"}, map[[2]int][2]int{}) // MetaDB doesn't have this order: the number is kept
+		got, err := onlyOnTvdb(&show, "k", c.season, c.episode, c.numbering)
+		eq(t, [2]any{got, err}, [2]any{c.want, error(nil)}, fmt.Sprintf("S%02dE%02d %q", c.season, c.episode, c.numbering))
+	}
+
+	var logged string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		logged = string(body)
+		w.Write([]byte(`{"status": "watching", "progress": 17}`))
+	}))
+	defer fake.Close()
+	metadbAPI = fake.URL
+	watch := func(season, episode int) map[string]any {
+		out, err := (&server{}).place("tv", "777002", "k", &play{season: season, episode: episode, aired: "2021-06-06", numbering: "tvdb-default", at: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, e := range [][2]int{{1, 13}, {2, 5}} {
+		eq(t, watch(e[0], e[1])["note"], any("TheTVDB has this episode but TMDB doesn't, so it isn't counted"), "an extra")
+	}
+	eq(t, logged, "", "nothing sent for them")
+	look := func(p *play) map[string]any {
+		out, err := (&server{}).place("tv", "777002", "k", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out["matched"].(map[string]any)
+	}
+	m := look(&play{season: 2, episode: 7, numbering: "tvdb-default", look: true})
+	eq(t, [4]any{m["title_by"], m["episode_by"], m["season"], m["episode"]}, [4]any{"tmdb", "tvdb-order", 2, 5}, "how it's matched")
+	m = look(&play{season: 2, episode: 3, numbering: "tmdb", look: true})
+	eq(t, [3]any{m["episode_by"], m["season"], m["episode"]}, [3]any{"number", 2, 3}, "kept as numbered")
+	eq(t, logged, "", "looking saves nothing")
+	for ref, want := range map[string]string{"1399": "tmdb", "t87": "metadb", "tvdb-1": "tvdb", "imdb-tt1": "imdb", "anidb-1": "anidb", "search": "name"} {
+		eq(t, titleBy(ref), want, ref)
+	}
+	watch(2, 7)
+	eq(t, strings.Contains(logged, `{"number":17}]`), true, "TheTVDB's S02E07 is TMDB's S02E05: the 17th")
 }
 
 func TestTargetEpisode(t *testing.T) { // the README examples of github.com/anibridge/anibridge-mappings

@@ -21,7 +21,7 @@
 
 * [The web UI](using-watchlink/web-ui.md)
 * [Matching](using-watchlink/matching.md)
-* [Pinned matches](using-watchlink/pinned-matches.md)
+* [Matching by hand](using-watchlink/pinned-matches.md)
 
 ## Reference
 

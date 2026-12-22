@@ -41,11 +41,17 @@ The log and the dashboard say "MetaDB refused the API key", with MetaDB's reason
 
 ## Plays are skipped
 
-History says why for each one. Usually your server has no IDs for the title, or the wrong ones. Fix the match on your server, or [pin a match](../using-watchlink/pinned-matches.md).
+History says why for each one. Usually your server has no IDs for the title, or the wrong ones. Fix the match on your server, or [match them by hand](../using-watchlink/pinned-matches.md).
+
+## Do I have to redo skipped plays?
+
+No. Watchlink keeps every play that was skipped or not counted (the last 2,000 per source) and tries it again by itself: after each update or restart, once a day, and when you match something by hand. When one goes through, it's marked Logged in History.
+
+It uses what your server said at the time. If you've since fixed the title's match on your server, match it in Watchlink as well, or import again (below).
 
 ## "Not counted"
 
-The title was found, but TMDB doesn't count that episode: a special, or an episode TMDB doesn't list yet. When TMDB adds it, the next play of that show counts it.
+The title was found, but TMDB doesn't count that episode: a special, or an episode TMDB doesn't list yet. When TMDB adds it, Watchlink counts it by itself within a day.
 
 ## "The anime mappings aren't loaded yet"
 
