@@ -443,7 +443,9 @@ def send(watchlink, key, play, dry_run):
     if play["at"]:
         body[{"watched": "watched_at", "rating": "rated_at", "watchlist": "added_at"}[kind]] = iso(play["at"])
     if play.get("aired") and kind == "watched":  # lets the server find the TMDB episode whatever the numbering (see server.match_aired)
-        body.update(aired=play["aired"][:10], episode_title=play.get("episode_title") or "")
+        body.update(aired=play["aired"][:10])
+    if play.get("episode_title") and kind == "watched":
+        body["episode_title"] = play["episode_title"][:500]
     if dry_run:
         how = f"by id {ref}" if ref != "search" else f"by title: {play['name']}" + (f" ({body['year']})" if "year" in body else "")
         log(f"  [dry run] would send {play['label']} ({play['media']} {how}, {iso(play['at']) if play['at'] else 'no date'})")

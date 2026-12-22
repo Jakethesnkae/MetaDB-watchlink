@@ -36,10 +36,11 @@ Watchlink does its own matching. It uses only what Plex, Emby, Jellyfin and Silo
 
 **Which title.** It uses the TMDB, TheTVDB, IMDb or AniDB ID from your server's own metadata (AniDB through Jellyfin's AniDB plugin). A title known only by AniList, MyAnimeList, Kitsu or SIMKL IDs (Emby's, Jellyfin's and Silo's anime plugins) is found through [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) (AniList, MyAnimeList), then [animeApi](https://github.com/nattadasu/animeApi) (all four). Without one (an unmatched item, a local or third-party agent), it searches MetaDB by title and year. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year. Anything unproven is skipped and named in the log, never guessed.
 
-**Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, AniDB-style entries per season. Two things find the TMDB episode, both from MetaDB's own data:
+**Which episode.** MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, AniDB-style entries per season. Three things find the TMDB episode, all from MetaDB's own data:
 
 - **TheTVDB's numbering**, through MetaDB's episode orders, which match every TheTVDB episode to its TMDB one. Plex says which order each show or library uses (TheTVDB aired, DVD or absolute, or TheMovieDB). For Emby, Jellyfin and Silo, set `numbering` in the config (`tvdb` if Sonarr names your files). MetaDB has these orders when TheTVDB is switched on for it.
 - **The air date**, which doesn't change between databases: the TMDB episode that aired the same day, in MetaDB's season lists.
+- **The title**, when neither of those finds it: the one TMDB episode with the same title ("Episode 5" and the like don't count as titles). TheTVDB and TMDB sometimes disagree on both the season and the date.
 
 Numbered by a TheTVDB order, the order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless the server numbers by TMDB).
 
