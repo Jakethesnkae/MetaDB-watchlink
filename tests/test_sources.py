@@ -1,5 +1,6 @@
 """Each player and tracker source against canned answers in its service's shape (no network)."""
 
+import io
 import json
 import sys
 import tempfile
@@ -275,6 +276,47 @@ class Sending(unittest.TestCase):
         self.assertEqual((title["id"], title["title_by"], title["ids"], title["links"]), ("t1", "tvdb", {"tvdb": "1"}, {"tvdb": 1}))
         self.assertEqual([(k[-2:], p["season"], p["by"], p["why"]) for k, p in title["plays"].items()],
                          [("19", 16, "title", ""), ("18", 16, "title", ""), ("17", None, None, "a special")])
+
+    def test_a_stopped_sync_carries_on(self):
+        play = lambda n: {"media": "movie", "ids": {}, "name": f"Film {n}", "label": f"Film {n}", "at": T(f"2024-01-0{n}"), "year": 2000}  # noqa: E731
+        sent, down = [], [3]
+
+        def send(url, key, p, dry_run, look=False):
+            if look or p["label"] == f"Film {down[0]}":
+                raise bot.Unreachable("MetaDB's API answered 502.")
+            sent.append(p["label"][-1])
+            return "logged", "", "m1", {"title": p["name"], "matched": {}}
+        prof = {"name": "me", "import": "all", "metadb_api_key": "mdb_x", "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+        sid = "me:plex:http://plex"
+        state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False}}  # an update that looks back for older ticks
+        fetch = lambda src, since, undated: [play(n) for n in (1, 2, 3, 4)] if src.get("ticks_since") or since.year < 2025 else []  # noqa: E731
+        with mock.patch.dict(bot.FETCH, {"plex": fetch}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"):
+            for expected in (["1", "2"], [], ["3", "4"], []):
+                bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
+                self.assertEqual(sent, expected, "only what's left, and nothing twice")
+                sent.clear()
+                if expected == []:
+                    down[0] = 0
+        self.assertTrue(state[sid]["ticks"], "done, even though explaining the matches failed afterwards")
+
+    def test_a_blip_is_waited_out(self):
+        answers, waited = [502, OSError("reset"), 200], []
+
+        def urlopen(req, timeout=None):
+            a = answers.pop(0) if answers else 502
+            if isinstance(a, OSError):
+                raise a
+            if a != 200:
+                raise bot.urllib.error.HTTPError("u", a, "", {}, io.BytesIO(b'{"error": {"message": "MetaDB\'s API answered 502."}}'))
+            return io.BytesIO(b'{"id": "m1", "progress": 1}')
+        film = {"media": "movie", "ids": {"tmdb": "1"}, "name": "Heat", "label": "Heat", "at": None}
+        with mock.patch.object(bot.urllib.request, "urlopen", urlopen), mock.patch.object(bot.time, "sleep", waited.append), mock.patch.object(bot, "log"), \
+                mock.patch.object(bot, "load_matches", lambda: []):
+            self.assertEqual((bot.send("http://w", "k", film, False)[0], waited), ("logged", [5, 15]))
+            waited.clear()
+            with self.assertRaisesRegex(bot.Unreachable, "answered 502"):
+                bot.send("http://w", "k", film, False)
+            self.assertEqual(waited, [5, 15, 30, 60], "a real outage stops the sync")
 
     def test_unplaced_plays_are_retried(self):
         d = tempfile.mkdtemp()

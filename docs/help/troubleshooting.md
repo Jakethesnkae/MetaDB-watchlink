@@ -49,6 +49,12 @@ No. Watchlink keeps every play that was skipped or not counted (the last 2,000 p
 
 It uses what your server said at the time. If you've since fixed the title's match on your server, match it in Watchlink as well, or import again (below).
 
+## "MetaDB isn't answering, so this sync stopped part way"
+
+MetaDB was down or restarting (its answer, often a 502, is in brackets), or your network was. There's nothing to do: Watchlink waits up to about two minutes for it, then stops and carries on from there at the next sync. Nothing is lost.
+
+If it keeps coming back, check that metadb.net opens in your browser.
+
 ## "Not counted"
 
 The title was found, but TMDB doesn't count that episode: a special, or an episode TMDB doesn't list yet. When TMDB adds it, Watchlink counts it by itself within a day.

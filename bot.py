@@ -212,6 +212,12 @@ def link(sid, play, result, detail, metadb_id, answer):
     LINKS_CHANGED.set()
 
 
+def sent_already(sid, play):
+    """Whether this play, or a later one of the same item, has been sent."""
+    known = LINKS.get(sid, {}).get(link_key(play), {}).get("plays", {}).get(play["label"])
+    return bool(known and known["watched"] and known["watched"] >= iso(play["at"]))
+
+
 def save_links():
     if not LINKS_CHANGED.is_set():
         return
@@ -534,6 +540,7 @@ def send(watchlink, key, play, dry_run, look=False):
         how = f"by id {ref}" if ref != "search" else f"by title: {play['name']}" + (f" ({body['year']})" if "year" in body else "")
         log(f"  [dry run] would send {play['label']} ({play['media']} {how}, {iso(play['at']) if play['at'] else 'no date'})")
         return "preview", f"would be sent, matched {how}", None, None
+    waits = [5, 15, 30, 60]  # MetaDB restarting, or a network blip: worth waiting for, rather than stopping the whole sync
     for _ in range(30):
         req = urllib.request.Request(f"{watchlink}/api/{kind}/{play['media']}/{ref}", data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -566,9 +573,13 @@ def send(watchlink, key, play, dry_run, look=False):
             if e.code in (400, 404, 422):
                 say(f"  skipped {play['label']}: {msg or e.code}")
                 return "skipped", msg or f"the Watchlink server answered {e.code}", None, None
-            raise Unreachable(f"the Watchlink server answered {e.code} {msg}")
+            problem = msg or f"the matcher answered {e.code}"
         except OSError as e:
-            raise Unreachable(str(e))
+            problem = str(e)
+        if not waits:
+            raise Unreachable(problem)
+        log(f"  {problem} Trying again in {waits[0]}s")
+        time.sleep(waits.pop(0))
     raise Unreachable("still rate-limited after 30 tries")
 
 
@@ -693,6 +704,9 @@ def sync_profile(cfg, prof, state, dry_run):
         plays = [p for p in plays if not p.get("key") or not (first and not st["undated"]) and st["sent"].get(p["key"]) != p["value"]]
         if first and not st["undated"]:
             st["sent"].update({p["key"]: p["value"] for p in keyed})
+        if src is not plain_src and not first:  # looking further back: carry on where a pass that stopped had got to
+            cursor = parse_time(st["cursor"])
+            plays = [p for p in plays if not (p["at"] and p["at"] <= cursor and sent_already(sid, p))]
         if plays:
             log(f"{sid}: {len(plays)} new item(s)")
         new = {play_id(p) for p in plays}
@@ -706,6 +720,8 @@ def sync_profile(cfg, prof, state, dry_run):
                 if not dry_run:
                     note_outcome(sid, play, result)
                     link(sid, play, result, detail, metadb_id, answer)
+                    if i % 100 == 99:
+                        save_links()  # a restart keeps what a long import has done
                 if i >= len(plays):
                     if result in FAILED and not failed_differently(sid, play, result):  # still: it's in History already
                         continue
@@ -719,6 +735,16 @@ def sync_profile(cfg, prof, state, dry_run):
                 if not dry_run:
                     state[sid] = st
                     save_state(state)
+            if not dry_run:  # everything's sent: whatever happens below, not again
+                st["undated"] = False
+                if src["type"] == "plex":
+                    st["ticks"] = True
+                if due:
+                    st["retried"] = began
+                if matched:
+                    st["matched"] = began
+                state[sid] = st
+                save_state(state)
             if first:
                 st["linked"] = 2
             elif not dry_run and st.get("linked") != 2:  # True: from 1.1.0, see load_links
@@ -731,19 +757,11 @@ def sync_profile(cfg, prof, state, dry_run):
                 source_status(source_id(prof, other), error=f"MetaDB refused the API key ({e})", checked=iso(datetime.now(timezone.utc)))
             return
         except Unreachable as e:
-            log(f"{sid}: stopped, will retry next time: {e}")
-            error = f"stopped, will retry next time: {e}"
-        if not error:
-            st["undated"] = False
-            if src["type"] == "plex":
-                st["ticks"] = True
-            if due:
-                st["retried"] = began
-            if matched:
-                st["matched"] = began
-            if not dry_run:
-                state[sid] = st
-                save_state(state)
+            error = f"MetaDB isn't answering, so this sync stopped part way. The next one carries on by itself. ({e})"
+            log(f"{sid}: {error}")
+        if not error and not dry_run:
+            state[sid] = st
+            save_state(state)
         source_status(sid, error=error, checked=iso(datetime.now(timezone.utc)), cursor=state.get(sid, st)["cursor"])
 
 
