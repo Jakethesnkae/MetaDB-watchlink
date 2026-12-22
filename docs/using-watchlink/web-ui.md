@@ -55,4 +55,4 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 
 ## The Anime page
 
-Anime shows and movies are those TMDB lists as animation from Japan (by genre, language and country). TV shows and Movies hold the rest. The pages fill as plays are logged. To fill them with what was synced before, delete `state.json` in your config folder, and Watchlink imports again. Plays already on MetaDB don't change.
+Anime shows and movies are those TMDB lists as animation from Japan (by genre, language and country). TV shows and Movies hold the rest. The pages fill as plays are logged, and an update fills in by itself what's missing from them.

@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -212,7 +214,7 @@ class Sending(unittest.TestCase):
 
     def setUp(self):
         d = tempfile.mkdtemp()
-        self.patches = [mock.patch.object(bot, "STATE", f"{d}/state.json"), mock.patch.object(bot, "EVENTS", []), mock.patch.dict(bot.LINKS, clear=True),
+        self.patches = [mock.patch.object(bot, "STATE", f"{d}/state.json"), mock.patch.object(bot, "EVENTS", []), mock.patch.dict(bot.LINKS, clear=True), mock.patch.dict(bot.LIBRARY, clear=True), mock.patch.object(bot, "RESTORED", set()),
                         mock.patch.object(bot, "STATUS", {"sources": {}, "syncing": None, "next_sync": None})]
         for p in self.patches:
             p.start()
@@ -265,13 +267,16 @@ class Sending(unittest.TestCase):
             bot.LINKS.clear()
             bot.load_links()
             self.assertEqual(bot.LINKS, saved)
-            bot.LINKS.clear()  # 1.1.0's list put titles with the same name together: looked up again
+            bot.LINKS.clear()  # 1.1.0's list put titles with the same name together: kept until it's looked up again
             with open(bot.LINKS_FILE, "w") as f:
                 json.dump({sid: {"tv:Ninjago": {k: v for k, v in saved[sid]["tv:Ninjago:"].items() if k != "server_year"}}}, f)
             bot.load_links()
+            self.assertEqual(len(bot.LINKS[sid]["tv:Ninjago"]["plays"]), 3, "an update never empties the list")
             state[sid]["linked"] = True
+            bot.LIBRARY.clear()  # lost: an update used to stop the container before it was saved
             bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
-            self.assertEqual((sorted(e for e, _ in sent), {look for _, look in sent}, list(bot.LINKS[sid]), state[sid]["linked"]), ([17, 18, 19], {True}, ["tv:Ninjago:"], 2))
+            self.assertEqual((sorted(e for e, _ in sent), {look for _, look in sent}, list(bot.LINKS[sid]), state[sid]["linked"]), ([17, 18, 19], {True}, ["tv:Ninjago:"], 3))
+            self.assertEqual((list(bot.LIBRARY), bot.LIBRARY["t1"]["plays"]), (["t1"], 3), "put back")
         title = saved[sid]["tv:Ninjago:"]
         self.assertEqual((title["id"], title["title_by"], title["ids"], title["links"]), ("t1", "tvdb", {"tvdb": "1"}, {"tvdb": 1}))
         self.assertEqual([(k[-2:], p["season"], p["by"], p["why"]) for k, p in title["plays"].items()],
@@ -309,7 +314,7 @@ class Sending(unittest.TestCase):
         sid, old = "me:plex:http://plex", {"result": "logged", "watched": "2024-01-01T00:00:00Z"}
         bot.LINKS[sid] = {f"tv:Ah:{y}": {"media": "tv", "name": "Ah", "server_year": y, "ids": {"tvdb": "1"}, "id": "t1", "title_by": "tvdb",
                                          "plays": {f"Ah S{n}": dict(old) for n in ("01E01", "02E03-E04", "02E25")}} for y in (2005, 1993)}
-        state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 2, "retried": "2999-01-01T00:00:00Z"}}
+        state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 3, "retried": "2999-01-01T00:00:00Z"}}
         match = {"name": "Ah", "media": "tv", "id": "t1", "year": 2005, "on_season": 2, "numbering": "tvdb-default"}
         now, picked = bot.iso(datetime.now(timezone.utc) - timedelta(seconds=1)), [match]
         with mock.patch.dict(bot.FETCH, {"plex": lambda *a: []}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"), mock.patch.dict(bot.RETRY, clear=True), \
@@ -343,6 +348,30 @@ class Sending(unittest.TestCase):
         self.assertIsNone(bot.pinned({**play, "season": 1, "label": "Ah S01E03"}, [match]), "only that season")
         show = {**match, "on_season": 0, "numbering": "tmdb"}
         self.assertEqual([bot.pinned({**play, "season": s, "label": ""}, [show, match])["numbering"] for s in (1, 2)], ["tmdb", "tvdb-default"], "the season's own pick first")
+
+    def test_an_update_in_the_middle_of_a_sync_loses_nothing(self):
+        d = tempfile.mkdtemp()
+        with open(f"{d}/config.toml", "w") as f:
+            f.write('watchlink_url = "http://w"\n[[profiles]]\nname = "me"\nmetadb_api_key = "mdb_x"\n[[profiles.sources]]\ntype = "plex"\nurl = "http://p"\ntoken = "t"\n')
+        code = """if 1:
+            import bot, time
+            from datetime import datetime, timezone
+            films = [{"media": "movie", "ids": {}, "name": f"Film {i}", "label": f"Film {i}", "year": 2000, "at": datetime(2024, 1, i, tzinfo=timezone.utc)} for i in range(1, 29)]
+            def send(url, key, p, dry_run, look=False):
+                if p["label"] == "Film 4":
+                    print("ready", flush=True)
+                    time.sleep(30)
+                return "logged", "", p["label"], {"title": p["name"], "matched": {}}
+            bot.log, bot.send, bot.matcher, bot.FETCH["plex"] = lambda m: None, send, lambda cfg: "http://w", lambda src, since, undated: films
+            bot.main(["--once"])"""
+        env = {**os.environ, "WATCHLINK_CONFIG": f"{d}/config.toml", "WATCHLINK_STATE": f"{d}/state.json"}
+        with subprocess.Popen([sys.executable, "-c", code], cwd=Path(bot.__file__).parent, env=env, stdout=subprocess.PIPE) as p:
+            p.stdout.readline()
+            p.terminate()  # what stopping the container does
+            self.assertEqual(p.wait(10), 0)
+        saved = {f: json.loads(Path(d, f).read_text()) for f in ("state.json", "events.json", "library.json", "links.json")}
+        self.assertEqual(saved["state.json"]["me:plex:http://p"]["cursor"], "2024-01-03T00:00:00Z")
+        self.assertEqual([len(saved["events.json"]), len(saved["library.json"]), len(saved["links.json"]["me:plex:http://p"])], [3, 3, 3])
 
     def test_a_blip_is_waited_out(self):
         answers, waited = [502, OSError("reset"), 200], []
@@ -391,7 +420,7 @@ class Sending(unittest.TestCase):
                 mock.patch.dict(bot.RETRY_SINCE, {"at": later(hours=-1)}):
             # An install from before retries existed: its History says 17 and 18 failed. The update can place 17.
             bot.EVENTS[:] = [event(16, "logged"), event(17, "not_counted"), event(18, "not_counted")]
-            state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 2}}
+            state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 3}}
             placed.add(17)
             self.assertEqual(sync(state, dry_run=True), [19], "a preview retries nothing")
             self.assertEqual(sync(state), [19, 17, 18], "the new one, then what failed; not 16, which was logged")

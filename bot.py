@@ -14,6 +14,7 @@ config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what w
 import json
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,7 @@ def forget_failure(sid, play):
 LINKS = {}
 LINKS_CHANGED = threading.Event()
 BACKLOG = {}  # source id -> plays from before LINKS existed, still to be looked at
+RESTORED = set()  # titles that were missing from the library, being put back from those plays
 
 
 def link_key(play):
@@ -250,9 +252,19 @@ def save_links():
 def load_links():
     try:
         with open(LINKS_FILE) as f:
-            LINKS.update({sid: titles for sid, titles in json.load(f).items() if all("server_year" in t for t in titles.values())})  # 1.1.0's mixed up same names: looked up again
+            LINKS.update(json.load(f))
+        upgrade_links()
     except (FileNotFoundError, ValueError):
         pass
+
+
+def upgrade_links():
+    """The first version of links.json had no years: each title is kept as it is until explain_earlier has it with one."""
+    for titles in LINKS.values():
+        for key, t in titles.items():
+            if "server_year" not in t:
+                t["server_year"] = key.rsplit(":", 1)[1] or None if t["media"] == "movie" else None  # a movie's key had it
+                t["old"] = t["media"] == "tv"
 
 
 def explain_earlier(cfg, prof, src, sid, since, undated, seconds=120):
@@ -269,13 +281,25 @@ def explain_earlier(cfg, prof, src, sid, since, undated, seconds=120):
     left, until = BACKLOG[sid], time.time() + seconds
     while left and time.time() < until:
         play = left[-1]
-        if play["label"] not in LINKS.get(sid, {}).get(link_key(play), {}).get("plays", {}):
-            link(sid, play, *send(cfg["watchlink_url"], prof["metadb_api_key"], play, False, look=True))
+        known = LINKS.get(sid, {}).get(link_key(play), {})
+        if play["label"] not in known.get("plays", {}) or known.get("id") and (known["id"] not in LIBRARY or known["id"] in RESTORED):
+            result, detail, metadb_id, answer = send(cfg["watchlink_url"], prof["metadb_api_key"], play, False, look=True)
+            link(sid, play, result, detail, metadb_id, answer)
+            if metadb_id not in LIBRARY:
+                RESTORED.add(metadb_id)
+            if metadb_id in RESTORED:
+                remember(play, metadb_id, answer)
         left.pop()
     if left:
         log(f"{sid}: {len(left)} earlier play(s) left to look at, next time")
         return False
     del BACKLOG[sid]
+    with LOCK:
+        titles = LINKS.get(sid, {})
+        again = {(t["media"], t["name"]) for t in titles.values() if not t.get("old")}
+        for key in [k for k, t in titles.items() if t.get("old") and (t["media"], t["name"]) in again]:
+            del titles[key]
+    LINKS_CHANGED.set()
     return True
 
 
@@ -751,7 +775,7 @@ def sync_profile(cfg, prof, state, dry_run):
                     note_outcome(sid, play, result)
                     link(sid, play, result, detail, metadb_id, answer)
                     if i % 100 == 99:
-                        save_links()  # a restart keeps what a long import has done
+                        save_seen()  # a crash keeps what a long import has done
                 if i >= len(plays) + len(again) and result not in FAILED:  # it's in History and the library already
                     continue
                 if len(plays) <= i < len(plays) + len(again):
@@ -778,11 +802,11 @@ def sync_profile(cfg, prof, state, dry_run):
                 state[sid] = st
                 save_state(state)
             if first:
-                st["linked"] = 2
-            elif not dry_run and st.get("linked") != 2:  # True: from 1.1.0, see load_links
+                st["linked"] = 3
+            elif not dry_run and st.get("linked") != 3:  # 3: with years, and with what a stop in the middle of a sync used to lose
                 watched = [w for w in (e["watched"] for e in EVENTS if e["source"] == sid) if w]  # import = "none": as far as History goes
                 since = min([start] + [parse_time(w) - timedelta(seconds=1) for w in watched])
-                st["linked"] = 2 if explain_earlier(cfg, prof, plain_src, sid, since, imp == "all") else False
+                st["linked"] = 3 if explain_earlier(cfg, prof, plain_src, sid, since, imp == "all") else False
         except Refused as e:
             log(f"{prof['name']}: MetaDB refused the API key ({e}). Check metadb_api_key.")
             for other in prof["sources"]:
@@ -853,9 +877,13 @@ def run_pass(cfg, state, dry_run):
     finally:
         with LOCK:
             STATUS["syncing"] = None
-        save_events()
-        save_library()
-        save_links()
+        save_seen()
+
+
+def save_seen():
+    save_events()
+    save_library()
+    save_links()
 
 
 def drop_root():
@@ -899,6 +927,7 @@ def main(argv):
     load_library()
     load_retry()
     load_links()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # an update stops the container: leave through run_pass's finally, which saves
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
     sys.modules.setdefault("bot", sys.modules[__name__])  # ui.py's `import bot` must be this module, not a second copy

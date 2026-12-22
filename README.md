@@ -120,7 +120,7 @@ Open `http://<the machine running the bot>:8091`. It works on a phone too.
 | Settings | Connect your MetaDB account, and edit `config.toml`; it's checked before it's saved |
 | About | What it does and how it matches |
 
-Set `ui_password` in `config.toml` to use Sync now, Preview, Matching and Settings; the UI then opens on a login page, and signing in keeps you in for 30 days (changing the password signs everyone out; **Sign out** is at the bottom of the sidebar). Without a password the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History, the library and pinned matches are kept in `config/events.json`, `config/library.json` and `config/matches.json`. The library fills as plays are logged; to fill it with what was synced before, delete `config/state.json` and the bot imports again (plays already logged don't change).
+Set `ui_password` in `config.toml` to use Sync now, Preview, Matching and Settings; the UI then opens on a login page, and signing in keeps you in for 30 days (changing the password signs everyone out; **Sign out** is at the bottom of the sidebar). Without a password the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History, the library and pinned matches are kept in `config/events.json`, `config/library.json` and `config/matches.json`. The library fills as plays are logged, and an update fills in by itself what's missing from it.
 
 ### Config
 
