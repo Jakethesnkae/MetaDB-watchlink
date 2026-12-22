@@ -31,7 +31,7 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 
 ## See how everything was matched
 
-In the web UI, the **Matching** tab has **How everything is matched**: every title you've watched, with
+In the web UI, open a show or movie under **Anime**, **TV shows** or **Movies**. The **Matching** tab has the same for every title in one list, **How everything is matched**. It shows
 
 * its name and year on your server, and the title it became on MetaDB. Titles with the same name get a row each;
 * **how the title was found**: by which ID, by its title and year, by the anime mappings, or by you;

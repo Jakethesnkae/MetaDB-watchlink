@@ -113,7 +113,7 @@ Open `http://<the machine running the bot>:8091`. It works on a phone too.
 | Page | What it's for |
 | --- | --- |
 | Dashboard | Totals, each server's status (how far it's got, errors, when it last checked), the latest plays, **Sync now** and **Preview** (a dry run you can look through) |
-| Anime, TV shows, Movies | Everything synced, as posters, with episodes watched and when you last watched. Anime holds anime shows and movies (animation from Japan, by TMDB's genres, language and country); the others hold the rest |
+| Anime, TV shows, Movies | Everything synced, as posters, with episodes watched and when you last watched. Open one to see how it was matched, and to correct it. Anime holds anime shows and movies (animation from Japan, by TMDB's genres, language and country); the others hold the rest |
 | Matching | What couldn't be placed, one by one: press **Match** and pick the title and episode on MetaDB. Below it, how every title and episode was matched, and its pages on MetaDB, TMDB, TheTVDB and IMDb |
 | History | Every play: logged, not counted or skipped, and why, with a link to the title on MetaDB. Filter and search it |
 | Logs | The bot's last 1,000 log lines |

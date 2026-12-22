@@ -25,7 +25,7 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 | Page | What it's for |
 | --- | --- |
 | **Dashboard** | Totals, each source's status (how far it's got, errors, when it last checked), the latest plays, and the **Sync now** and **Preview** buttons |
-| **Anime, TV shows, Movies** | Everything synced, as posters, with episodes watched and when you last watched |
+| **Anime, TV shows, Movies** | Everything synced, as posters, with episodes watched and when you last watched. Open one to see [how it was matched](matching.md#see-how-everything-was-matched), episode by episode, and to correct it |
 | **Matching** | [How each title and episode was matched](matching.md#see-how-everything-was-matched), and what it's linked to. What couldn't be placed is at the top: [pick it by hand](pinned-matches.md) |
 | **History** | Every play: logged, not counted, skipped, rated or added to the watchlist, and why. Filter and search it |
 | **Logs** | Watchlink's last 1,000 log lines |

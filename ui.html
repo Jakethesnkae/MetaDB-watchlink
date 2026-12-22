@@ -215,7 +215,14 @@
     </section>
 
     <section data-page="library" hidden>
-      <div class="panel">
+      <div class="panel" id="lib-one" hidden>
+        <p style="margin-top:0"><a href="#anime" id="t-back"></a></p>
+        <h2 id="t-name"></h2>
+        <p class="muted" id="t-what"></p>
+        <p id="t-msg" class="msg" style="margin-left:0" role="status" aria-live="polite"></p>
+        <div id="t-links"></div>
+      </div>
+      <div class="panel" id="lib-all">
         <div class="head"><h2 id="lib-title">Anime</h2><span class="pill" id="lib-count"></span><span class="grow"></span>
           <input id="lib-search" type="search" placeholder="Search titles" aria-label="Search titles"></div>
         <div class="grid" id="library"></div>
@@ -307,7 +314,7 @@ const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo"
   simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
 const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
-let status = null, filter = "", page = "dashboard", matches = [], unplaced = [], links = [];
+let status = null, filter = "", page = "dashboard", titleId = "", gridAt = 0, matches = [], unplaced = [], links = [];
 
 // Builds elements with their text set safely: titles come from media servers.
 function h(tag, attrs = {}, ...kids) {
@@ -422,17 +429,32 @@ async function refresh() {
   } catch (err) { $("state").textContent = `Can't reach the bot: ${err.message}`; }
 }
 
+const progress = (t) => t.media === "movie" ? "Watched" : t.episodes ? `${t.progress} / ${t.episodes} episodes` : `${t.progress || 0} episodes`;
+// One title of the library: what it's matched to and how, the same as in Matching.
+async function loadTitle(t, label) {
+  const id = titleId, [m, l] = await Promise.all([api("/api/matches"), api("/api/links")]);
+  if (id !== titleId) return;  // another page was opened meanwhile
+  [matches, links] = [m, l];
+  const mine = links.filter((x) => x.id === id), entering = $("lib-one").dataset.id !== id;
+  $("lib-one").dataset.id = id;
+  $("t-back").href = `#${page}`; $("t-back").textContent = `← ${label}`;
+  $("t-name").textContent = named(t.title || id, t.year);
+  $("t-what").textContent = [t.media && progress(t), t.watched && `last watched ${ago(t.watched)}`].filter(Boolean).join(" · ");
+  if (entering) { $("t-msg").textContent = ""; mine.forEach((x) => opened.add(`${x.source} ${x.key}`)); }
+  fill("t-links", mine.length ? mine.map(linkRow) : [h("div", { class: "empty" }, "How it's matched isn't here yet. It fills in by itself with the next syncs.")]);
+  if (entering) for (const row of $("t-links").children) row.open = true;
+}
 async function loadLibrary() {
   const [label, kind] = LIBRARY[page];
-  const titles = await api(`/api/library?kind=${kind}`);
+  const titles = await api(`/api/library?kind=${kind}`), one = titles.find((t) => t.id === titleId);
+  if (titleId) return loadTitle(one || { id: titleId, title: titleId }, label);
   const q = $("lib-search").value.trim().toLowerCase();
   const shown = q ? titles.filter((t) => (t.title || "").toLowerCase().includes(q)) : titles;
   $("lib-title").textContent = label;
   $("lib-count").textContent = `${titles.length} title${titles.length === 1 ? "" : "s"}`;
   fill("library", (shown.length ? shown.map((t) => {
-    const total = t.episodes || 0, pct = t.media === "tv" && total ? Math.min(100, Math.round(100 * t.progress / total)) : 100;
-    const what = t.media === "movie" ? "Watched" : total ? `${t.progress} / ${total} episodes` : `${t.progress} episodes`;
-    return h("a", { class: "card", href: `${status.metadb_url}/${t.media}/${t.id}`, target: "_blank", rel: "noopener", title: t.title },
+    const total = t.episodes || 0, pct = t.media === "tv" && total ? Math.min(100, Math.round(100 * t.progress / total)) : 100, what = progress(t);
+    return h("a", { class: "card", href: `#${page}/${t.id}`, title: t.title },
       h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.title || "?").slice(0, 1)),
       h("b", {}, t.title || t.id), h("small", {}, [t.year, what].filter(Boolean).join(" · ")),
       h("div", { class: "bar", role: "img", "aria-label": what }, h("i", { style: `width:${pct}%` })),
@@ -503,7 +525,7 @@ function numberedBy(t, season) {
   const select = h("select", { "aria-label": season ? `Who numbers season ${season}` : "Who numbers this show", onchange: async () => {
     try { matches = await api("/api/matches"); } catch (err) { said.textContent = ` ${err.message}`; return; }  // saving sends the whole list
     const rest = matches.filter((x) => !sameMatch(x, m));
-    if (!await saveMatches(select.value ? [...rest, { ...m, numbering: select.value }] : rest, `${t.name}${season ? ` season ${season}` : ""}: saved.`)) said.textContent = ` ${$("m-msg").textContent}`;
+    if (!await saveMatches(select.value ? [...rest, { ...m, numbering: select.value }] : rest, `${t.name}${season ? ` season ${season}` : ""}: saved.`)) said.textContent = ` ${note().textContent}`;
   } }, [["", season ? "Same as the show" : "Automatic"], ["tmdb", "TMDB"], ["tvdb-default", "TheTVDB"]].map(([v, name]) => h("option", { value: v, selected: (now ? now.numbering : "") === v ? "" : null }, name)));
   return [select, said];
 }
@@ -562,10 +584,12 @@ function renderLinks() {
   fill("links", [...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
     ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : [])]);
 }
+const note = () => $(titleId ? "t-msg" : "m-msg");  // where the page that's open says how it went
 async function saveMatches(next, said) {
-  $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";
-  try { await post("/api/matches", { matches: next }); $("m-msg").className = "msg good"; $("m-msg").textContent = said; await loadMatches(); setTimeout(refresh, 1500); return true; }
-  catch (err) { $("m-msg").className = "msg bad"; $("m-msg").textContent = err.message; return false; }
+  const msg = note();
+  msg.className = "msg"; msg.textContent = "Saving…";
+  try { await post("/api/matches", { matches: next }); msg.className = "msg good"; msg.textContent = said; await (titleId ? loadLibrary() : loadMatches()); setTimeout(refresh, 1500); return true; }
+  catch (err) { msg.className = "msg bad"; msg.textContent = err.message; return false; }
 }
 
 // Matching one play by hand: find the title, then (for an episode) the episode.
@@ -623,7 +647,7 @@ async function choose(match, what) {
   catch (err) { $("p-msg").className = "msg bad"; $("p-msg").textContent = err.message; return; }
   const rest = matches.filter((x) => !sameMatch(x, m));
   $("picker").close();
-  if (page !== "matches") location.hash = "#matches";
+  if (page !== "matches" && !titleId) location.hash = "#matches";
   await saveMatches([...rest, m], `${m.label || m.name} is ${what}. ${e.result ? "Sending it now." : "Used from the next play on."}`);
 }
 $("p-form").addEventListener("submit", (ev) => { ev.preventDefault(); searchTitles(); });
@@ -734,7 +758,12 @@ $("save").addEventListener("click", async () => {
 });
 
 function show() {
-  page = TITLES[location.hash.slice(1)] ? location.hash.slice(1) : "dashboard";
+  const [name, id] = location.hash.slice(1).split("/"), left = titleId;  // #anime, or one of its titles: #anime/t87
+  if (LIBRARY[page] && !titleId) gridAt = scrollY;
+  page = TITLES[name] ? name : "dashboard";
+  titleId = LIBRARY[page] && id || "";
+  $("lib-one").hidden = !titleId; $("lib-all").hidden = !!titleId;
+  if (titleId || left) scrollTo(0, titleId ? 0 : gridAt);  // back to where the list was
   $("title").textContent = TITLES[page];
   document.querySelectorAll("main section").forEach((s) => { s.hidden = s.dataset.page !== (LIBRARY[page] ? "library" : page); });
   document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
