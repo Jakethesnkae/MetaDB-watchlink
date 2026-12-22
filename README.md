@@ -50,10 +50,10 @@ Numbered by a TheTVDB order, the order goes first and the air date backs it up. 
 | --- | --- |
 | TheTVDB splits a season TMDB keeps whole (TheTVDB S03E01 is TMDB S02E06) | MetaDB's TheTVDB order translates it, with or without an air date |
 | Absolute numbering (Plex set to TheTVDB absolute, or `numbering = "tvdb-absolute"`) | MetaDB's absolute order translates it |
-| An episode TheTVDB has but TMDB doesn't | The air date, else not counted; the episodes after it still land on the right TMDB ones |
+| An episode TheTVDB has but TMDB doesn't | The air date, else it can't be counted; the episodes after it still land on the right TMDB ones |
 | Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03; without one, AniBridge's mappings |
 | Anime TMDB and TheTVDB split differently, with MetaDB's TheTVDB orders off | AniBridge's mappings, if no air date matched |
-| An anime episode AniBridge says has no TMDB counterpart | Not counted |
+| An anime episode AniBridge says has no TMDB counterpart | Can't be counted |
 | A show known only by its AniList, MyAnimeList, Kitsu or SIMKL ID | Found through AniBridge's mappings or animeApi, then placed like any other |
 | Aired past midnight in Japan (dates a day apart) | A day either side counts, if nothing aired that exact day |
 | Double premiere, or a whole season released at once | The same title wins, then the same numbers, then the first that day |

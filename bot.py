@@ -126,9 +126,9 @@ def load_events():
 # Plays that couldn't be placed, tried again by themselves: after a restart (so after every update), once a day (MetaDB
 # or TMDB may have added what was missing), and when a match is pinned.
 UNPLACED = ("not_counted", "skipped")  # a match by hand can fix these
-FAILED = (*UNPLACED, "unaired")  # tried again
+FAILED = (*UNPLACED, "unaired", "uncountable")  # tried again
 RETRY = {}  # source id -> {play_id: the play}
-MATCHED = {"at": ""}  # when a match was last made by hand: its plays are tried again at once
+MATCHED = {"at": "", "seasons": []}  # when a match was last made by hand (its plays are tried again at once), and each season's new numbering: (when, match)
 RETRY_SINCE = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # sources not retried after this are due
 
 
@@ -204,7 +204,7 @@ def link(sid, play, result, detail, metadb_id, answer):
         t = LINKS.setdefault(sid, {}).setdefault(link_key(play), {"media": play["media"], "name": play.get("name") or play["label"], "server_year": play.get("year"), "plays": {}})
         t["ids"] = {k.lower(): str(v) for k, v in (play.get("ids") or {}).items() if v} or t.get("ids", {})  # deleted items have none
         if metadb_id:
-            t.update(id=metadb_id, title=answer.get("title"), year=answer.get("year"), title_by=how.get("title_by"),
+            t.update(id=metadb_id, title=answer.get("title"), year=answer.get("year"), title_by=how.get("title_by") or t.get("title_by"),
                      links={k: how[k] for k in ("tmdb", "imdb", "tvdb") if how.get(k)})
         t["plays"].pop(play["label"], None)  # the newest last
         t["plays"][play["label"]] = {"result": result, "why": detail if result in FAILED else "", "watched": iso(play["at"]) if play["at"] else None, "id": metadb_id,
@@ -216,6 +216,22 @@ def sent_already(sid, play):
     """Whether this play, or a later one of the same item, has been sent."""
     known = LINKS.get(sid, {}).get(link_key(play), {}).get("plays", {}).get(play["label"])
     return bool(known and known["watched"] and known["watched"] >= iso(play["at"]))
+
+
+def season_again(sid, since):
+    """What was sent of the seasons whose numbering was picked since then: sent again, to where it belongs now."""
+    out, matches = [], load_matches()
+    for m in [m for at, m in MATCHED["seasons"] if at >= since and m in matches]:
+        for t in list(LINKS.get(sid, {}).values()):
+            for label, p in t["plays"].items():
+                n = re.search(r"S(\d+)E(\d+)(?:-E(\d+))?$", label)
+                if t["media"] != "tv" or not n or m["on_season"] not in (0, int(n[1])):
+                    continue
+                play = {"media": "tv", "name": t["name"], "year": t["server_year"], "ids": t["ids"], "label": label, "season": int(n[1]), "episode": int(n[2]),
+                        "span": int(n[3]) - int(n[2]) if n[3] else 0, "at": parse_time(p["watched"]) if p["watched"] else None}
+                if (pinned(play, matches) or {}).get("on_season") == m["on_season"]:  # not one matched by itself, or a season with its own pick
+                    out.append(play)
+    return out
 
 
 def save_links():
@@ -306,13 +322,18 @@ def load_matches():
 
 
 def pinned(play, matches=None):
-    """The match made for this episode, else for its title, or None."""
+    """The match made for this episode, else for its season or show (only how it's numbered), else for its title, or None."""
     key = plain(play.get("name"))
     mine = [m for m in (load_matches() if matches is None else matches) if m["media"] == play["media"]
             and (not m.get("year") or not play.get("year") or str(m["year"]) == str(play["year"]))]  # not another title with that name
     mine.sort(key=lambda m: not m.get("year"))  # one for this very year first
-    return next((m for m in mine if m.get("label") and m["label"] == play.get("label")),
-                next((m for m in mine if key and not m.get("label") and plain(m["name"]) == key), None))
+    one = next((m for m in mine if m.get("label") and m["label"] == play.get("label")), None)
+    named = [m for m in mine if key and not m.get("label") and plain(m["name"]) == key]
+    whole = next((m for m in named if "on_season" not in m), None)
+    season = next((m for n in (play.get("season"), 0) for m in named if n is not None and m.get("on_season") == n), None)  # 0: the whole show
+    if season:
+        season = {**season, "id": whole["id"], "whole": True} if whole else season
+    return one or season or whole
 
 
 # Anime sites' ids as Emby's, Jellyfin's and Silo's anime plugins name them -> as the Watchlink server does.
@@ -505,13 +526,15 @@ KEPT = {"rating": "MetaDB has a newer rating, or the same score", "watchlist": "
 
 
 def send(watchlink, key, play, dry_run, look=False):
-    """("logged" | "not_counted" | "unaired" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
+    """("logged" | "not_counted" | "unaired" | "uncountable" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
     answer or None). look: only find out how it's matched; nothing is saved."""
     say = (lambda msg: None) if look else log
     kind = play.get("kind", "watched")
     match = pinned(play)
     if match and match.get("label"):  # this very episode, as TMDB numbers it: nothing left to work out
         play = {**play, "season": match["season"], "episode": match["episode"], "numbering": "tmdb", "ids": {}, "aired": None, "span": 0}
+    elif match and "on_season" in match:  # its numbers are right, counted the way that was picked
+        play = {**play, "numbering": match["numbering"], "ids": {}, "aired": None}
     ref = match["id"] if match else metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
         say(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
@@ -551,11 +574,13 @@ def send(watchlink, key, play, dry_run, look=False):
                     done = "rated" if kind == "rating" else "listed"
                     log(f"  {play['label']}: " + (f"{done} -> {answer.get('id')}" if answer.get("saved") else f"kept, {KEPT[kind]}"))
                     return ((done, "") if answer.get("saved") else ("unchanged", KEPT[kind])) + (answer.get("id"), answer)
-                if match:
+                if match and "on_season" in match and not match.get("whole"):
+                    answer.get("matched", {}).pop("title_by", None)  # found as before: only the numbering was picked
+                elif match:
                     answer.setdefault("matched", {}).update({"title_by": "hand"}, **({"episode_by": "hand"} if match.get("label") else {}))
                 if answer.get("progress") is None:
                     say(f"  {play['label']}: not counted, {answer.get('note')}")
-                    return "unaired" if answer.get("unaired") else "not_counted", answer.get("note") or "", answer.get("id"), answer
+                    return next((k for k in ("unaired", "uncountable") if answer.get(k)), "not_counted"), answer.get("note") or "", answer.get("id"), answer
                 say(f"  logged {play['label']} -> {answer.get('id')}")
                 return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id"), answer
         except urllib.error.HTTPError as e:
@@ -713,16 +738,22 @@ def sync_profile(cfg, prof, state, dry_run):
         again = [p for p in again if play_id(p) not in new]
         if again:
             log(f"{sid}: trying {len(again)} item(s) again that couldn't be placed before")
+        new |= {play_id(p) for p in again} | set(RETRY.get(sid, {}))
+        moved = [p for p in season_again(sid, st.get("matched", "")) if play_id(p) not in new] if matched else []
+        if moved:
+            log(f"{sid}: sending {len(moved)} item(s) again, numbered the way you picked")
         error = None
         try:
-            for i, play in enumerate(plays + again):  # new ones first: a retry never holds them up
+            for i, play in enumerate(plays + again + moved):  # new ones first: a retry never holds them up
                 result, detail, metadb_id, answer = send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run)
                 if not dry_run:
                     note_outcome(sid, play, result)
                     link(sid, play, result, detail, metadb_id, answer)
                     if i % 100 == 99:
                         save_links()  # a restart keeps what a long import has done
-                if i >= len(plays):
+                if i >= len(plays) + len(again) and result not in FAILED:  # it's in History and the library already
+                    continue
+                if len(plays) <= i < len(plays) + len(again):
                     if result in FAILED and not failed_differently(sid, play, result):  # still: it's in History already
                         continue
                     forget_failure(sid, play)

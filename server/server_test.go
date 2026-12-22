@@ -275,7 +275,8 @@ func TestOnlyOnTvdb(t *testing.T) { // TheTVDB: 14 episodes in seasons 1 and 2; 
 		return out
 	}
 	for _, e := range [][2]int{{1, 13}, {2, 5}} {
-		eq(t, watch(e[0], e[1])["note"], any("TheTVDB has this episode but TMDB doesn't, so it isn't counted"), "an extra")
+		out := watch(e[0], e[1])
+		eq(t, [2]any{out["note"], out["uncountable"]}, [2]any{"TheTVDB has this episode but TMDB doesn't, and MetaDB counts TMDB's episodes", true}, "an extra")
 	}
 	eq(t, logged, "", "nothing sent for them")
 	look := func(p *play) map[string]any {

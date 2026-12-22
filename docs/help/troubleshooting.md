@@ -57,7 +57,9 @@ If it keeps coming back, check that metadb.net opens in your browser.
 
 ## "Not counted"
 
-The title was found, but TMDB doesn't count that episode: a special, or an episode TMDB doesn't list yet. When TMDB adds it, Watchlink counts it by itself within a day.
+The title was found, but not the episode: usually one TMDB doesn't list yet. When TMDB adds it, Watchlink counts it by itself within a day.
+
+**Can't be counted** means MetaDB has nowhere to put it: TMDB lists it as a special, or only TheTVDB has it.
 
 ## "The anime mappings aren't loaded yet"
 

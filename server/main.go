@@ -332,7 +332,8 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 		return nil, err
 	}
 	season, episode, unplaced := p.season, p.episode, ""
-	episodeBy := "" // "tvdb-order", "date", "title", "anibridge", or "number" (kept as the server numbers it)
+	uncountable := false // MetaDB has no episode to log it as, so matching it by hand can't help either
+	episodeBy := ""      // "tvdb-order", "date", "title", "anibridge", or "number" (kept as the server numbers it)
 	if media == "tv" {
 		episodeBy = "number"
 	}
@@ -343,7 +344,7 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 		}
 		if by == "" && isAnime(t) { // MetaDB's own matching couldn't: AniBridge, for anime only
 			if hit := mapNumbering("tv", descriptors("tv", p.ids, season, p.numbering), episode); hit != nil && hit.Skip {
-				unplaced = "AniBridge's mappings say it has no TMDB counterpart"
+				unplaced, uncountable = "AniBridge's mappings say it has no TMDB counterpart", true
 			} else if hit != nil {
 				if hit.TmdbID != t.TmdbID {
 					if t, err = title("tv", strconv.Itoa(hit.TmdbID), key); err != nil {
@@ -363,7 +364,7 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 				return nil, err
 			}
 			if extra {
-				unplaced = "TheTVDB has this episode but TMDB doesn't, so it isn't counted"
+				unplaced, uncountable = "TheTVDB has this episode but TMDB doesn't, and MetaDB counts TMDB's episodes", true
 			}
 		}
 	}
@@ -372,7 +373,7 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 	matched := map[string]any{"title_by": p.titleBy, "tmdb": t.TmdbID, "imdb": t.ExternalIDs.Imdb, "tvdb": t.ExternalIDs.Tvdb}
 	out["matched"] = matched
 	if unplaced != "" {
-		out["progress"], out["note"] = nil, unplaced
+		out["progress"], out["note"], out["uncountable"] = nil, unplaced, uncountable
 		return out, nil
 	}
 	if media == "tv" {
@@ -404,7 +405,7 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 	if progress == nil {
 		out["note"] = "TMDB doesn't list that episode (yet), so it isn't counted"
 		if season == 0 {
-			out["note"] = "specials aren't counted on MetaDB"
+			out["note"], out["uncountable"] = "it's a special on TMDB, and MetaDB doesn't count specials", true
 		}
 	}
 	return out, nil

@@ -299,6 +299,51 @@ class Sending(unittest.TestCase):
                     down[0] = 0
         self.assertTrue(state[sid]["ticks"], "done, even though explaining the matches failed afterwards")
 
+    def test_a_season_numbered_by_hand(self):
+        sent = []
+
+        def send(url, key, p, dry_run, look=False):
+            sent.append((p["label"], p["season"], p["episode"], p.get("span"), bot.iso(p["at"])))
+            return ("uncountable", "a special", "t1", {}) if p["episode"] == 25 else ("logged", "", "t1", {"title": "Ah", "matched": {"season": 1, "episode": p["episode"], "episode_by": "number"}})
+        prof = {"name": "me", "import": "all", "metadb_api_key": "mdb_x", "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+        sid, old = "me:plex:http://plex", {"result": "logged", "watched": "2024-01-01T00:00:00Z"}
+        bot.LINKS[sid] = {f"tv:Ah:{y}": {"media": "tv", "name": "Ah", "server_year": y, "ids": {"tvdb": "1"}, "id": "t1", "title_by": "tvdb",
+                                         "plays": {f"Ah S{n}": dict(old) for n in ("01E01", "02E03-E04", "02E25")}} for y in (2005, 1993)}
+        state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 2, "retried": "2999-01-01T00:00:00Z"}}
+        match = {"name": "Ah", "media": "tv", "id": "t1", "year": 2005, "on_season": 2, "numbering": "tvdb-default"}
+        now, picked = bot.iso(datetime.now(timezone.utc) - timedelta(seconds=1)), [match]
+        with mock.patch.dict(bot.FETCH, {"plex": lambda *a: []}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"), mock.patch.dict(bot.RETRY, clear=True), \
+                mock.patch.object(bot, "RETRY_FILE", f"{tempfile.mkdtemp()}/retry.json"), mock.patch.dict(bot.MATCHED, {"at": now, "seasons": [(now, match)]}), \
+                mock.patch.object(bot, "load_matches", lambda: picked):
+            for expected in ([("Ah S02E03-E04", 2, 3, 1, "2024-01-01T00:00:00Z"), ("Ah S02E25", 2, 25, 0, "2024-01-01T00:00:00Z")], []):
+                bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
+                self.assertEqual(sent, expected, "that season of that show, once")
+                sent.clear()
+            show = {**match, "on_season": 0, "numbering": "tmdb"}
+            picked.append(show)
+            bot.MATCHED["seasons"] = [(now, show)]
+            self.assertEqual([p["label"] for p in bot.season_again(sid, "")], ["Ah S01E01"], "the whole show, but for the season with its own pick")
+            picked.remove(show)
+            self.assertEqual(bot.season_again(sid, ""), [], "taken back before it was sent")
+        self.assertEqual([(e["label"], e["result"]) for e in bot.EVENTS], [("Ah S02E25", "uncountable")], "no second Logged in History")
+        moved = bot.LINKS[sid]["tv:Ah:2005"]
+        self.assertEqual((moved["title_by"], moved["plays"]["Ah S02E03-E04"]["by"]), ("tvdb", "number"))
+
+        body = []
+
+        def urlopen(req, timeout=None):
+            body.append((req.full_url, json.loads(req.data)))
+            return io.BytesIO(b'{"id": "t1", "progress": 3, "matched": {"title_by": "metadb"}}')
+        play = {"media": "tv", "name": "Ah", "year": 2005, "label": "Ah S02E03", "season": 2, "episode": 3, "ids": {"tvdb": "1"}, "aired": "2006-04-20", "numbering": "tmdb", "at": None}
+        whole = {"name": "Ah", "media": "tv", "id": "t9"}
+        for matches, url, by in (([match], "t1", None), ([whole, match], "t9", "hand")):
+            with mock.patch.object(bot.urllib.request, "urlopen", urlopen), mock.patch.object(bot, "load_matches", lambda: matches), mock.patch.object(bot, "log"):
+                answer = bot.send("http://w", "k", play, False)[3]
+            self.assertEqual((body[-1][0].rsplit("/", 1)[1], body[-1][1]["numbering"], "aired" in body[-1][1], answer["matched"].get("title_by")), (url, "tvdb-default", False, by))
+        self.assertIsNone(bot.pinned({**play, "season": 1, "label": "Ah S01E03"}, [match]), "only that season")
+        show = {**match, "on_season": 0, "numbering": "tmdb"}
+        self.assertEqual([bot.pinned({**play, "season": s, "label": ""}, [show, match])["numbering"] for s in (1, 2)], ["tmdb", "tvdb-default"], "the season's own pick first")
+
     def test_a_blip_is_waited_out(self):
         answers, waited = [502, OSError("reset"), 200], []
 
@@ -380,7 +425,7 @@ class Sending(unittest.TestCase):
             history.append(play(20, T("2025-03-02")))
             why = lambda: [e["result"] for e in bot.EVENTS if e["label"][-2:] == "20"]  # noqa: E731
             sync(state)
-            for result, expected in ("unaired", ["unaired"]), ("unaired", ["unaired"]), ("logged", ["logged"]):
+            for result, expected in ("unaired", ["unaired"]), ("unaired", ["unaired"]), ("uncountable", ["uncountable"]), ("logged", ["logged"]):
                 state[sid]["retried"] = later(days=-2)
                 with mock.patch.object(bot, "send", lambda *a, **k: (result, "", "t1", {})):
                     sync(state)

@@ -24,7 +24,7 @@ If Watchlink already knows the show, its episodes open straight away. If it's th
 {% step %}
 ### Pick the season and episode
 
-The same episode number is highlighted, if the season has it. Click the right episode. It's sent to MetaDB straight away, with the date you watched it.
+The list can show TMDB's episodes or TheTVDB's. In TheTVDB's, each one says which TMDB episode it is, and the ones MetaDB can't count are greyed out. The same episode number is highlighted, if the season has it. Click the right episode. It's sent to MetaDB straight away, with the date you watched it.
 {% endstep %}
 {% endstepper %}
 
@@ -46,7 +46,7 @@ Everything you've matched is listed under **Your matches**. **Remove** takes one
 
 {% hint style="info" %}
 * MetaDB counts progress, so logging an episode also logs the earlier ones it doesn't have yet.
-* Specials aren't offered, because MetaDB doesn't count them.
+* Specials, and episodes only TheTVDB has, aren't listed as needing a match: MetaDB counts TMDB's regular episodes, so no match would help. They're in History as **Can't be counted**.
 * A match doesn't move plays already logged on a wrong title. Remove those on MetaDB.
 * You need a web UI password to match (see [The web UI](web-ui.md)).
 {% endhint %}

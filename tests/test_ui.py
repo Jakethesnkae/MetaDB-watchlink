@@ -178,13 +178,16 @@ class UI(unittest.TestCase):
     def test_matching_one_episode(self):
         self.start("pw")
         bot.EVENTS[:] = [{"source": "s", "media": "tv", "label": f"Ninjago S15E{n}", "name": "Ninjago", "result": r}
-                         for n, r in ((18, "not_counted"), (19, "skipped"), (19, "logged"), (18, "not_counted"), (18, "preview"), (20, "skipped"), (21, "unaired"))]
+                         for n, r in ((18, "not_counted"), (19, "skipped"), (19, "logged"), (18, "not_counted"), (18, "preview"), (20, "skipped"), (21, "unaired"), (22, "uncountable"))]
         self.assertEqual([e["label"] for e in json.loads(self.call("/api/unplaced", password="pw")[1])], ["Ninjago S15E20", "Ninjago S15E18"],
-                         "each one once, not the one logged since, and not one that hasn't aired")
+                         "each one once, not the one logged since, and not what no match can fix")
 
         api = {"/search/tv": {"results": [{"id": "t5", "name": "Ninjago", "first_air_date": "2012-01-14", "poster_path": "/n.jpg", "overview": "x"}]},
                "/tv/t5": {"id": "t5", "name": "Ninjago", "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 16, "name": "Crystalized", "episode_count": 30},
                                                                   {"season_number": 17, "name": "Next", "episode_count": 9, "air_date": "2999-01-01"}]},
+               "/tv/t5/orders/tvdb-default": {"order": {"groups": [{"name": "Season 1", "episodes": [
+                   {"name": "One", "airDate": "2012-01-14", "season": 1, "episode": 1}, {"name": "Extra", "airDate": None, "season": None, "episode": None},
+                   {"name": "Next", "airDate": "2999-01-01"}]}, {"name": "Specials", "episodes": []}]}},
                "/tv/t5/season/16": {"episodes": [{"episode_number": 18, "name": "The Coming of the King", "air_date": "2022-10-01"},
                                              {"episode_number": 19, "name": "Next", "air_date": "2999-01-01"}, {"episode_number": 20, "air_date": None}]}}
         asked = []
@@ -201,6 +204,8 @@ class UI(unittest.TestCase):
             self.assertEqual(get("/api/search?media=tv&q=ninjago"), [{"id": "t5", "title": "Ninjago", "year": "2012", "poster_path": "/n.jpg"}])
             self.assertEqual(get("/api/show?id=t5")["seasons"], [{"season": 16, "name": "Crystalized", "episodes": 30}], "no specials (MetaDB doesn't count them), nothing that hasn't aired")
             self.assertEqual(get("/api/season?id=t5&season=16"), [{"episode": 18, "name": "The Coming of the King", "aired": "2022-10-01"}])
+            self.assertEqual(get("/api/order?id=t5"), [{"season": 1, "episodes": [{"episode": 1, "name": "One", "aired": "2012-01-14", "on": 1, "tmdb": 1},
+                                                                                  {"episode": 2, "name": "Extra", "aired": None, "on": None, "tmdb": None}]}], "TheTVDB's, with TMDB's number")
             self.assertEqual(get("/api/show?id=t6"), {"error": "MetaDB doesn't have that."})
             for bad in ("/api/show?id=../me", "/api/season?id=t5&season=x", "/api/search?media=me&q=x", "/api/search?media=tv&q="):
                 self.assertEqual(self.call(bad, password="pw")[0], 400, bad)
@@ -210,6 +215,13 @@ class UI(unittest.TestCase):
         for bad in ({"season": None}, {"episode": 0}, {"season": "16"}, {"media": "movie"}):
             self.assertEqual(self.call("/api/matches", {"matches": [{**one, **bad}]}, password="pw")[0], 400, bad)
         everything = {"name": "Ninjago", "media": "tv", "id": "t9"}
+        season = {**everything, "on_season": 15, "numbering": "tvdb-default"}
+        for bad in ({"on_season": -1}, {"on_season": "15"}, {"numbering": "x"}, {"media": "movie"}, {"label": "Ninjago S15E18", "season": 1, "episode": 1}):
+            self.assertEqual(self.call("/api/matches", {"matches": [{**season, **bad}]}, password="pw")[0], 400, bad)
+        with mock.patch.dict(bot.MATCHED, {"seasons": []}):
+            for _ in range(2):
+                self.assertEqual(self.call("/api/matches", {"matches": [season, {**season, "on_season": 0}]}, password="pw")[0], 200)
+            self.assertEqual([m for _, m in bot.MATCHED["seasons"]], [season, {**season, "on_season": 0}], "only when it's new")
         self.assertEqual(self.call("/api/matches", {"matches": [everything, one, {"name": "\u9b3c\u6ec5", "media": "tv", "id": "t7"}]}, password="pw")[0], 200)
 
         sent = []
