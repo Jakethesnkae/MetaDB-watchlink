@@ -66,7 +66,7 @@ LIBRARY = {}  # MetaDB id -> what's been synced of that title, for the Anime, TV
 
 def record(sid, play, result, detail="", metadb_id=None):
     with LOCK:
-        EVENTS.append({"at": iso(datetime.now(timezone.utc)), "source": sid, "label": play["label"], "media": play["media"], "name": play.get("name"),
+        EVENTS.append({"at": iso(datetime.now(timezone.utc)), "source": sid, "label": play["label"], "media": play["media"], "name": play.get("name"), "year": play.get("year"),
                        "result": result, "detail": detail, "id": metadb_id, "watched": iso(play["at"]) if play.get("at") else None})
         del EVENTS[:-MAX_EVENTS]
 
@@ -193,7 +193,7 @@ BACKLOG = {}  # source id -> plays from before LINKS existed, still to be looked
 
 
 def link_key(play):
-    return f"{play['media']}:{play.get('name') or play['label']}" + (f":{play.get('year') or ''}" if play["media"] == "movie" else "")
+    return f"{play['media']}:{play.get('name') or play['label']}:{play.get('year') or ''}"  # the year: two titles can share a name
 
 
 def link(sid, play, result, detail, metadb_id, answer):
@@ -201,7 +201,7 @@ def link(sid, play, result, detail, metadb_id, answer):
         return
     how = (answer or {}).get("matched") or {}
     with LOCK:
-        t = LINKS.setdefault(sid, {}).setdefault(link_key(play), {"media": play["media"], "name": play.get("name") or play["label"], "plays": {}})
+        t = LINKS.setdefault(sid, {}).setdefault(link_key(play), {"media": play["media"], "name": play.get("name") or play["label"], "server_year": play.get("year"), "plays": {}})
         t["ids"] = {k.lower(): str(v) for k, v in (play.get("ids") or {}).items() if v} or t.get("ids", {})  # deleted items have none
         if metadb_id:
             t.update(id=metadb_id, title=answer.get("title"), year=answer.get("year"), title_by=how.get("title_by"),
@@ -227,7 +227,7 @@ def save_links():
 def load_links():
     try:
         with open(LINKS_FILE) as f:
-            LINKS.update(json.load(f))
+            LINKS.update({sid: titles for sid, titles in json.load(f).items() if all("server_year" in t for t in titles.values())})  # 1.1.0's mixed up same names: looked up again
     except (FileNotFoundError, ValueError):
         pass
 
@@ -302,7 +302,9 @@ def load_matches():
 def pinned(play, matches=None):
     """The match made for this episode, else for its title, or None."""
     key = plain(play.get("name"))
-    mine = [m for m in (load_matches() if matches is None else matches) if m["media"] == play["media"]]
+    mine = [m for m in (load_matches() if matches is None else matches) if m["media"] == play["media"]
+            and (not m.get("year") or not play.get("year") or str(m["year"]) == str(play["year"]))]  # not another title with that name
+    mine.sort(key=lambda m: not m.get("year"))  # one for this very year first
     return next((m for m in mine if m.get("label") and m["label"] == play.get("label")),
                 next((m for m in mine if key and not m.get("label") and plain(m["name"]) == key), None))
 
@@ -718,11 +720,11 @@ def sync_profile(cfg, prof, state, dry_run):
                     state[sid] = st
                     save_state(state)
             if first:
-                st["linked"] = True
-            elif not dry_run and not st.get("linked"):
+                st["linked"] = 2
+            elif not dry_run and st.get("linked") != 2:  # True: from 1.1.0, see load_links
                 watched = [w for w in (e["watched"] for e in EVENTS if e["source"] == sid) if w]  # import = "none": as far as History goes
                 since = min([start] + [parse_time(w) - timedelta(seconds=1) for w in watched])
-                st["linked"] = explain_earlier(cfg, prof, plain_src, sid, since, imp == "all")
+                st["linked"] = 2 if explain_earlier(cfg, prof, plain_src, sid, since, imp == "all") else False
         except Refused as e:
             log(f"{prof['name']}: MetaDB refused the API key ({e}). Check metadb_api_key.")
             for other in prof["sources"]:

@@ -147,6 +147,23 @@ class UI(unittest.TestCase):
                              "a show's pin isn't a movie's")
 
 
+    def test_same_name_other_year(self):
+        self.start("pw")
+        remake = {"name": "Twister", "media": "movie", "id": "m2", "year": 2024}
+        self.assertEqual(self.call("/api/matches", {"matches": [{**remake, "year": "24"}]}, password="pw")[0], 400)
+        self.assertEqual(self.call("/api/matches", {"matches": [remake]}, password="pw")[0], 200)
+        match = lambda year: (bot.pinned({"media": "movie", "name": "Twister", "year": year, "label": "Twister"}) or {}).get("id")  # noqa: E731
+        self.assertEqual((match("2024"), match(1996), match(None)), ("m2", None, "m2"), "not the other one; without a year, the name is all there is")
+        self.call("/api/matches", {"matches": [{"name": "Twister", "media": "movie", "id": "m1"}, remake]}, password="pw")
+        self.assertEqual((match(2024), match(1996)), ("m2", "m1"), "an older match without a year still covers the rest")
+        play = {"media": "movie", "name": "Twister", "label": "Twister", "at": None, "ids": {}}
+        with mock.patch.dict(bot.LINKS, clear=True), mock.patch.object(bot, "EVENTS", []):
+            for year in (1996, 2024):
+                bot.link("s", {**play, "year": year}, "skipped", "", None, None)
+                bot.record("s", {**play, "year": year}, "skipped")
+            self.assertEqual([t["server_year"] for t in json.loads(self.call("/api/links", password="pw")[1])], [1996, 2024], "a row each")
+            self.assertEqual([e["year"] for e in json.loads(self.call("/api/unplaced", password="pw")[1])], [2024, 1996])
+
     def test_links(self):
         self.start("pw")
         play = {"id": "t1", "season": 16, "episode": 1, "by": "title", "why": ""}

@@ -264,7 +264,14 @@ class Sending(unittest.TestCase):
             bot.LINKS.clear()
             bot.load_links()
             self.assertEqual(bot.LINKS, saved)
-        title = saved[sid]["tv:Ninjago"]
+            bot.LINKS.clear()  # 1.1.0's list put titles with the same name together: looked up again
+            with open(bot.LINKS_FILE, "w") as f:
+                json.dump({sid: {"tv:Ninjago": {k: v for k, v in saved[sid]["tv:Ninjago:"].items() if k != "server_year"}}}, f)
+            bot.load_links()
+            state[sid]["linked"] = True
+            bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
+            self.assertEqual((sorted(e for e, _ in sent), {look for _, look in sent}, list(bot.LINKS[sid]), state[sid]["linked"]), ([17, 18, 19], {True}, ["tv:Ninjago:"], 2))
+        title = saved[sid]["tv:Ninjago:"]
         self.assertEqual((title["id"], title["title_by"], title["ids"], title["links"]), ("t1", "tvdb", {"tvdb": "1"}, {"tvdb": 1}))
         self.assertEqual([(k[-2:], p["season"], p["by"], p["why"]) for k, p in title["plays"].items()],
                          [("19", 16, "title", ""), ("18", 16, "title", ""), ("17", None, None, "a special")])
@@ -297,7 +304,7 @@ class Sending(unittest.TestCase):
                 mock.patch.dict(bot.RETRY_SINCE, {"at": later(hours=-1)}):
             # An install from before retries existed: its History says 17 and 18 failed. The update can place 17.
             bot.EVENTS[:] = [event(16, "logged"), event(17, "not_counted"), event(18, "not_counted")]
-            state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": True}}
+            state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 2}}
             placed.add(17)
             self.assertEqual(sync(state, dry_run=True), [19], "a preview retries nothing")
             self.assertEqual(sync(state), [19, 17, 18], "the new one, then what failed; not 16, which was logged")

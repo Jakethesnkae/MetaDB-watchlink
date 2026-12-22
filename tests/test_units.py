@@ -63,7 +63,7 @@ class Units(unittest.TestCase):
             return [{"media": "movie", "name": "Heat", "label": "Heat", "at": datetime(2020, 1, 1, tzinfo=timezone.utc)}]
         for imp, expected in (("all", bot.EPOCH), ("2019-05-01", datetime(2019, 5, 1, tzinfo=timezone.utc))):
             prof = {"name": "me", "metadb_api_key": "mdb_x", "import": imp, "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
-            state = {"me:plex:http://plex": {"cursor": "2025-01-01T00:00:00Z", "undated": False, "linked": True}}
+            state = {"me:plex:http://plex": {"cursor": "2025-01-01T00:00:00Z", "undated": False, "linked": 2}}
             asked.clear()
             with mock.patch.dict(bot.FETCH, {"plex": fetch}), mock.patch.dict(bot.LINKS, clear=True), mock.patch.object(bot, "save_state"), mock.patch.object(bot, "record"), \
                     mock.patch.object(bot, "remember"), mock.patch.object(bot, "log"), mock.patch.object(bot, "source_status"):

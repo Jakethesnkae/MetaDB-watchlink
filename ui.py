@@ -77,10 +77,13 @@ def save_matches(matches):
             if m["media"] != "tv" or not isinstance(m["label"], str) or len(m["label"]) > 400 or not all(
                     type(episode[k]) is int and 1 <= episode[k] <= 99999 for k in ("season", "episode")):
                 return "A match for one episode needs its season and episode on MetaDB."
+        year = str(m.get("year") or "")
+        if year and not re.fullmatch(r"\d{4}", year):
+            return f"{m['name']}: that isn't a year."
         mid = str(m.get("id") or "").strip()
         if not bot.MATCH_ID_RE.match(mid):
             return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189, anidb-9541 or imdb-tt0944947."
-        clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid, **episode})
+        clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid, **({"year": int(year)} if year else {}), **episode})
     tmp = bot.MATCHES_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(clean, f, indent=2)
@@ -133,7 +136,7 @@ def unplaced():
         events = bot.EVENTS[::-1]
     out, seen = [], set()
     for e in events:
-        key = (e["source"], e["media"], e["label"])
+        key = (e["source"], e["media"], e["label"], e.get("year"))
         if e["result"] != "preview" and key not in seen:
             seen.add(key)
             if e["result"] in bot.UNPLACED:

@@ -296,6 +296,7 @@ function ago(iso) {
   const t = a < 60 ? `${a}s` : a < 3600 ? `${Math.round(a / 60)} min` : a < 86400 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} d`;
   return s >= 0 ? `${t} ago` : `in ${t}`;
 }
+const named = (name, year) => year && !name.includes(`(${year})`) ? `${name} (${year})` : name;  // two titles can share a name
 const day = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -353,7 +354,7 @@ function eventRow(e) {
     ? h("button", { class: "btn small", type: "button", onclick: () => openMatch(e) }, "Match") : null;
   return h("div", { class: "event" },
     h("div", { class: "when", title: e.at }, ago(e.at)),
-    h("div", { class: "what" }, e.label, " ", h("span", { class: "muted", style: "font-weight:400" }, `· ${SERVERS[e.source.split(":")[1]] || ""}`)),
+    h("div", { class: "what" }, e.label, " ", h("span", { class: "muted", style: "font-weight:400" }, `· ${[e.year, SERVERS[e.source.split(":")[1]]].filter(Boolean).join(" · ")}`)),
     h("div", {}, h("span", { class: `badge ${e.result}` }, RESULTS[e.result] || e.result)),
     h("div", { class: "why" }, [e.detail, e.watched ? `watched ${day(e.watched)}` : null].filter(Boolean).join(" · "), link, fix));
 }
@@ -399,7 +400,7 @@ async function loadMatches() {
   renderUnplaced();
   if (!links.length || JSON.stringify(links) !== was) renderLinks();  // unchanged: left alone, so what's open and scrolled to stays
   $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
-    h("td", {}, m.label || m.name, h("small", { class: "muted" }, m.label ? "" : m.media === "tv" ? " · whole show" : " · movie")),
+    h("td", {}, named(m.label || m.name, m.year), h("small", { class: "muted" }, m.label ? "" : m.media === "tv" ? " · whole show" : " · movie")),
     h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : ""),
     h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => x !== m), "Removed.") }, "Remove") : null)))
     : [h("tr", {}, h("td", { colspan: "3", class: "empty" }, "None yet."))]));
@@ -432,7 +433,7 @@ function linkRow(t) {
     try { body.replaceChildren(...linkBody(t, await api(url))); } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
   } }, h("summary", {},
     h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
-    h("div", { class: "names" }, h("span", {}, t.name, " → ", t.id ? h("b", {}, t.title || t.id, t.year ? ` (${t.year})` : "") : h("span", { class: "err" }, "not found on MetaDB")),
+    h("div", { class: "names" }, h("span", {}, named(t.name, t.server_year), " → ", t.id ? h("b", {}, t.title || t.id, t.year ? ` (${t.year})` : "") : h("span", { class: "err" }, "not found on MetaDB")),
       h("small", {}, [t.id && t.title_by ? `Found by ${TITLE_BY[t.title_by] || `its ${SITES[t.title_by] || t.title_by} ID`}` : null, SERVERS[t.source.split(":")[1]],
         t.media === "tv" ? `${t.plays} episode${t.plays === 1 ? "" : "s"}` : "movie", t.failed ? `${t.failed} not placed` : null].filter(Boolean).join(" · "))),
     t.id ? h("div", { class: "to" }, sites(t)) : null), body);
@@ -441,14 +442,14 @@ function linkBody(t, plays) {
   const ids = Object.entries(t.ids || {}).map(([k, v]) => `${SITES[k] || k} ${v}`).join(", ");
   plays.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   return [h("p", { class: "muted" }, ids ? `IDs from your server: ${ids}. ` : "Your server gave no IDs for it. ",
-      status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
+      status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, year: t.server_year, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
     h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "On MetaDB"), h("th", {}, "How"))), h("tbody", {}, plays.map((p) => {
       const failed = ["skipped", "not_counted", "unaired"].includes(p.result);
       return h("tr", {}, h("td", {}, t.media === "tv" ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
         h("td", {}, failed ? "–" : t.media === "tv" ? `S${String(p.season).padStart(2, "0")}E${String(p.episode).padStart(2, "0")}` : t.title,
           p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
         h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
-          status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"));
+          status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, year: t.server_year, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"));
     })))];
 }
 function renderLinks() {
@@ -474,7 +475,7 @@ async function picker(work) {  // shows what's going on while MetaDB answers; a 
 }
 function openMatch(e) {
   picking = { e };
-  $("p-title").textContent = e.label; $("p-q").value = (e.name || "").replace(/\s*\(\d{4}\)$/, "");
+  $("p-title").textContent = named(e.label, e.year); $("p-q").value = (e.name || "").replace(/\s*\(\d{4}\)$/, "");
   $("p-hint").textContent = e.detail || ""; $("p-body").replaceChildren();
   $("picker").showModal();
   if (isEpisode(e) && e.id) pickSeason(e.id); else if ($("p-q").value) searchTitles();
@@ -483,7 +484,7 @@ function searchTitles() {
   const { e } = picking, q = $("p-q").value.trim();
   return picker(async () => {
     const found = await api(`/api/search?media=${e.media}&q=${encodeURIComponent(q)}`);
-    return found.length ? found.map((t) => h("button", { class: "pick", type: "button", onclick: () => isEpisode(e) ? pickSeason(t.id) : choose({ id: t.id }, t.title) },
+    return found.length ? found.map((t) => h("button", { class: `pick${e.year && t.year === String(e.year) ? " same" : ""}`, type: "button", onclick: () => isEpisode(e) ? pickSeason(t.id) : choose({ id: t.id }, t.title) },
       h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.title || "?").slice(0, 1)),
       h("span", {}, h("b", {}, t.title), h("small", {}, t.year)))) : [h("div", { class: "empty" }, "Nothing found. Try another title, or its original one.")];
   });
@@ -507,10 +508,10 @@ function pickSeason(id, season) {
   });
 }
 async function choose(match, what) {
-  const { e } = picking, m = { name: e.name || e.label, media: e.media, ...match };
+  const { e } = picking, m = { name: e.name || e.label, media: e.media, ...(e.year ? { year: e.year } : {}), ...match };
   try { matches = await api("/api/matches"); }  // saving sends the whole list: start from what's there now
   catch (err) { $("p-msg").className = "msg bad"; $("p-msg").textContent = err.message; return; }
-  const rest = matches.filter((x) => !(x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name)));
+  const rest = matches.filter((x) => !(x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name) && String(x.year || "") === String(m.year || "")));
   $("picker").close();
   if (page !== "matches") location.hash = "#matches";
   await saveMatches([...rest, m], `${m.label || m.name} is ${what}. ${e.result ? "Sending it now." : "Used from the next play on."}`);
