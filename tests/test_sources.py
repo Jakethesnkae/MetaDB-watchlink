@@ -1,6 +1,7 @@
 """Each player and tracker source against canned answers in its service's shape (no network)."""
 
 import io
+import http.client
 import json
 import os
 import subprocess
@@ -417,7 +418,7 @@ class Sending(unittest.TestCase):
         later = lambda **k: bot.iso(datetime.now(timezone.utc) + timedelta(**k))  # noqa: E731
         with mock.patch.dict(bot.FETCH, {"plex": fetch}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"), \
                 mock.patch.object(bot, "RETRY_FILE", f"{d}/retry.json"), mock.patch.dict(bot.RETRY, clear=True), \
-                mock.patch.dict(bot.RETRY_SINCE, {"at": later(hours=-1)}):
+                mock.patch.object(bot, "BUILD", "1"):
             # An install from before retries existed: its History says 17 and 18 failed. The update can place 17.
             bot.EVENTS[:] = [event(16, "logged"), event(17, "not_counted"), event(18, "not_counted")]
             state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 3}}
@@ -438,12 +439,15 @@ class Sending(unittest.TestCase):
                 self.assertEqual(sync(state), [18], "matched by hand: sent at once")
 
             bot.RETRY.clear()
-            bot.load_retry()  # a restart: the file, and a new start time
-            bot.RETRY_SINCE["at"] = later(seconds=5)
-            self.assertEqual(sync(state), [18])
+            bot.load_retry()  # a restart: only the files are left
+            self.assertEqual(sync(state), [], "a restart alone retries nothing")
+            bot.BUILD = "2"
+            aged = lambda: [p.update(tried="2025-01-01T00:00:00Z") for p in bot.RETRY[sid].values()]  # noqa: E731
+            aged()
+            self.assertEqual(sync(state), [18], "an update does")
             self.assertEqual(len(asked), 1, "the history isn't read again for it")
-            bot.RETRY_SINCE["at"] = later(hours=-1)
             self.assertEqual(sync(state), [])
+            aged()
             state[sid]["retried"] = later(days=-1, minutes=-1)
             placed.add(18)
             self.assertEqual(sync(state), [18], "a day later")
@@ -456,9 +460,50 @@ class Sending(unittest.TestCase):
             sync(state)
             for result, expected in ("unaired", ["unaired"]), ("unaired", ["unaired"]), ("uncountable", ["uncountable"]), ("logged", ["logged"]):
                 state[sid]["retried"] = later(days=-2)
+                aged()
                 with mock.patch.object(bot, "send", lambda *a, **k: (result, "", "t1", {})):
                     sync(state)
                 self.assertEqual(why(), expected, "History follows: not counted, then unaired, then logged")
+
+    def test_a_stopped_retry_carries_on(self):
+        d, sid, tried = tempfile.mkdtemp(), "me:plex:http://plex", []
+        prof = {"name": "me", "metadb_api_key": "mdb_x", "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+        waiting = {str(n): {"media": "movie", "ids": {}, "name": str(n), "label": str(n), "key": str(n), "value": 1, "at": None} for n in range(6)}
+
+        def send(url, key, p, dry_run, look=False):
+            if len(tried) % 4 == 3:  # the container is stopped
+                tried.append("stop")
+                raise SystemExit
+            tried.append(p["label"])
+            return "skipped", "no such title", None, None
+        with mock.patch.dict(bot.FETCH, {"plex": lambda *a: []}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"), \
+                mock.patch.multiple(bot, BUILD="1", STATE=f"{d}/state.json", RETRY_FILE=f"{d}/retry.json", EVENTS_FILE=f"{d}/events.json",
+                                    LIBRARY_FILE=f"{d}/library.json", LINKS_FILE=f"{d}/links.json"), mock.patch.dict(bot.RETRY, {sid: waiting}, clear=True):
+            bot.save_state({sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True, "linked": 3, "retried": "2025-01-01T00:00:00Z"}})
+            for _ in range(3):
+                try:
+                    bot.run_pass({"watchlink_url": "http://w", "profiles": [prof]}, bot.load_state(), False)
+                except SystemExit:
+                    pass
+                bot.RETRY.clear()
+                bot.load_retry()
+        self.assertEqual(tried, ["0", "1", "2", "stop", "3", "4", "5"], "each once, however often it's stopped")
+
+    def test_a_cut_off_answer_is_no_crash(self):
+        def cut(*a, **k):
+            raise http.client.IncompleteRead(b"{")
+        prof = {"name": "me", "metadb_api_key": "mdb_x", "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+        with mock.patch.dict(bot.FETCH, {"plex": cut}), mock.patch.object(bot, "log"):
+            bot.sync_profile({"watchlink_url": "http://w"}, prof, {}, True)
+        with mock.patch("urllib.request.urlopen", cut), mock.patch("time.sleep"), mock.patch.object(bot, "log"), self.assertRaises(bot.Unreachable):
+            bot.send("http://w", "mdb_x", {"media": "movie", "ids": {"tmdb": "1"}, "name": "A", "label": "A", "at": None}, False)
+
+    def test_a_broken_state_file_is_put_aside(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(bot, "STATE", f"{d}/state.json"), mock.patch.object(bot, "log"):
+            open(bot.STATE, "w").close()
+            self.assertEqual(bot.load_state(), {})
+            self.assertEqual(os.listdir(d), ["state.json.broken"])
 
     def test_once_and_on_change(self):
         items = [sources.listed("movie", {"tmdb": "1"}, "A", None, None, key="movie:1"),
