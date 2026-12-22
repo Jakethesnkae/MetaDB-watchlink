@@ -540,7 +540,7 @@ def matcher(cfg):
                                            env={**os.environ, "METADB_API_URL": api, "LISTEN": f"127.0.0.1:{MATCHER_PORT}", "STOP_WITH_PARENT": "1"})
         MATCHER["api"] = api
     url, started, up = f"http://127.0.0.1:{MATCHER_PORT}", proc is not MATCHER["proc"], False
-    for _ in range(600):  # up; just started, it gets up to a minute to load the anime mappings
+    for _ in range(120):  # up; just started, it gets up to a minute to load the anime mappings
         try:
             with urllib.request.urlopen(f"{url}/health", timeout=2) as res:
                 health, up = json.load(res), True
@@ -549,9 +549,10 @@ def matcher(cfg):
         except OSError:
             if MATCHER["proc"].poll() is not None:
                 raise OSError(f"the matcher ({MATCHER_BIN}) stopped") from None
-        time.sleep(0.1)
+        time.sleep(0.5)
     if up:
-        return url  # without the anime mappings: they keep loading
+        log("the anime mappings aren't loaded yet (see the container's log): syncing without them for now")
+        return url
     raise OSError("the matcher didn't answer")
 
 

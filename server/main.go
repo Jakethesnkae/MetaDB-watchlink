@@ -357,7 +357,9 @@ func logged(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &status{ResponseWriter: w, code: 200}
 		h.ServeHTTP(rec, r)
-		log.Printf("%s %s %d", r.Method, r.URL.Path, rec.code)
+		if r.URL.Path != "/health" { // the bot checks it while starting: not worth a line each time
+			log.Printf("%s %s %d", r.Method, r.URL.Path, rec.code)
+		}
 	})
 }
 
