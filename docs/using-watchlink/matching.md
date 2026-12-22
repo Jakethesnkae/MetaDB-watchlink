@@ -37,7 +37,9 @@ In the web UI, the **Matching** tab has **How everything is matched**: every tit
 * **how the title was found**: by which ID, by its title and year, by the anime mappings, or by you;
 * **what it's linked to**: its pages on MetaDB, TMDB, TheTVDB and IMDb.
 
-Open one to see each episode: its number on your server, its number on MetaDB, and what paired them.
+Open one to see each episode: its number on your server, on MetaDB, on TheTVDB and on TMDB, and what paired them.
+
+Each season says whose numbers your files match, and how many episodes each site has, for example *Matches TheTVDB: TheTVDB has 26 episodes, TMDB has 24.* (TheTVDB's numbers and the counts need a web UI password.)
 
 | How | Meaning |
 | --- | --- |
@@ -48,15 +50,15 @@ Open one to see each episode: its number on your server, its number on MetaDB, a
 | Same number | Nothing else placed it, so your server's own number was used |
 | Matched by you | You picked it |
 
-### Pick TMDB or TheTVDB, season by season
+### Pick TMDB or TheTVDB
 
-Open a show in that list and each season has **numbered by**:
+Open a show in that list to pick who numbers it, for the whole show or for one season:
 
 * **Automatic** (the default): worked out for each episode, as above.
 * **TMDB**: your files' numbers are TMDB's, as they are.
 * **TheTVDB**: your files' numbers are TheTVDB's, translated to TMDB's.
 
-Picking one sends what you've watched of that season again, to where it belongs now. It adds what's missing on MetaDB, and doesn't remove what was on a wrong episode. You need a web UI password.
+Picking one sends what you've watched of it again, to where it belongs now. It adds what's missing on MetaDB, and doesn't remove what was on a wrong episode. You need a web UI password.
 
 MetaDB itself counts TMDB's regular episodes. If TheTVDB has more episodes in a season than TMDB does, the extra ones show as **Can't be counted** whichever you pick.
 

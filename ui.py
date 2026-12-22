@@ -88,10 +88,10 @@ def save_matches(matches):
         year = str(m.get("year") or "")
         if year and not re.fullmatch(r"\d{4}", year):
             return f"{m['name']}: that isn't a year."
-        if "on_season" in m:  # how one season is numbered
+        if "on_season" in m:  # how one season is numbered; 0: the whole show
             episode = {k: m.get(k) for k in ("on_season", "numbering")}
-            if m["media"] != "tv" or m.get("label") or type(m["on_season"]) is not int or not 1 <= m["on_season"] <= 99999 or m.get("numbering") not in ("tmdb", "tvdb-default"):
-                return "Pick TMDB or TheTVDB for one season of a show."
+            if m["media"] != "tv" or m.get("label") or type(m["on_season"]) is not int or not 0 <= m["on_season"] <= 99999 or m.get("numbering") not in ("tmdb", "tvdb-default"):
+                return "Pick TMDB or TheTVDB for a show or one of its seasons."
         mid = str(m.get("id") or "").strip()
         if not bot.MATCH_ID_RE.match(mid):
             return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189, anidb-9541 or imdb-tt0944947."

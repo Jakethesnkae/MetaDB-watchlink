@@ -220,16 +220,16 @@ def sent_already(sid, play):
 
 def season_again(sid, since):
     """What was sent of the seasons whose numbering was picked since then: sent again, to where it belongs now."""
-    out = []
-    for m in [m for at, m in MATCHED["seasons"] if at >= since]:
+    out, matches = [], load_matches()
+    for m in [m for at, m in MATCHED["seasons"] if at >= since and m in matches]:
         for t in list(LINKS.get(sid, {}).values()):
             for label, p in t["plays"].items():
                 n = re.search(r"S(\d+)E(\d+)(?:-E(\d+))?$", label)
-                if t["media"] != "tv" or not n or int(n[1]) != m["on_season"]:
+                if t["media"] != "tv" or not n or m["on_season"] not in (0, int(n[1])):
                     continue
                 play = {"media": "tv", "name": t["name"], "year": t["server_year"], "ids": t["ids"], "label": label, "season": int(n[1]), "episode": int(n[2]),
                         "span": int(n[3]) - int(n[2]) if n[3] else 0, "at": parse_time(p["watched"]) if p["watched"] else None}
-                if pinned(play, [m]):
+                if (pinned(play, matches) or {}).get("on_season") == m["on_season"]:  # not one matched by itself, or a season with its own pick
                     out.append(play)
     return out
 
@@ -322,7 +322,7 @@ def load_matches():
 
 
 def pinned(play, matches=None):
-    """The match made for this episode, else for its season (only how it's numbered), else for its title, or None."""
+    """The match made for this episode, else for its season or show (only how it's numbered), else for its title, or None."""
     key = plain(play.get("name"))
     mine = [m for m in (load_matches() if matches is None else matches) if m["media"] == play["media"]
             and (not m.get("year") or not play.get("year") or str(m["year"]) == str(play["year"]))]  # not another title with that name
@@ -330,7 +330,7 @@ def pinned(play, matches=None):
     one = next((m for m in mine if m.get("label") and m["label"] == play.get("label")), None)
     named = [m for m in mine if key and not m.get("label") and plain(m["name"]) == key]
     whole = next((m for m in named if "on_season" not in m), None)
-    season = next((m for m in named if "on_season" in m and m["on_season"] == play.get("season")), None)
+    season = next((m for n in (play.get("season"), 0) for m in named if n is not None and m.get("on_season") == n), None)  # 0: the whole show
     if season:
         season = {**season, "id": whole["id"], "whole": True} if whole else season
     return one or season or whole

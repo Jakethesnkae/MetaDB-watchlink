@@ -103,6 +103,7 @@
   dialog { width: min(640px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
   dialog::backdrop { background: rgba(2, 4, 10, .65); backdrop-filter: blur(4px); }
   dialog form { display: flex; gap: 8px; margin: 12px 0; } dialog form input { flex: 1; min-width: 0; }
+  .link .wide { overflow-x: auto; } .link td { min-width: 62px; }
   .link select { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
   dialog input, dialog select { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
   .pick { display: flex; gap: 12px; align-items: center; width: 100%; padding: 8px; margin: 0 0 4px; text-align: left; cursor: pointer; background: none; border: 1px solid transparent; border-radius: 10px; }
@@ -429,8 +430,8 @@ async function loadMatches() {
   renderUnplaced();
   if (!links.length || JSON.stringify([links, matches]) !== was) renderLinks();  // unchanged: left alone, so what's open and scrolled to stays
   $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
-    h("td", {}, named(m.label || m.name, m.year), h("small", { class: "muted" }, m.label ? "" : m.on_season ? ` · season ${m.on_season}` : m.media === "tv" ? " · whole show" : " · movie")),
-    h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : m.on_season ? ` numbered by ${m.numbering === "tmdb" ? "TMDB" : "TheTVDB"}` : ""),
+    h("td", {}, named(m.label || m.name, m.year), h("small", { class: "muted" }, m.label ? "" : m.numbering ? (m.on_season ? ` · season ${m.on_season}` : " · whole show") : m.media === "tv" ? " · whole show" : " · movie")),
+    h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : m.numbering ? ` numbered by ${m.numbering === "tmdb" ? "TMDB" : "TheTVDB"}` : ""),
     h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => x !== m), "Removed.") }, "Remove") : null)))
     : [h("tr", {}, h("td", { colspan: "3", class: "empty" }, "None yet."))]));
 }
@@ -459,7 +460,11 @@ function linkRow(t) {
   return h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
     if (!ev.target.open) return opened.delete(key);
     opened.add(key);
-    try { body.replaceChildren(...linkBody(t, await api(url))); } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
+    try {
+      const plays = await api(url);
+      body.replaceChildren(...linkBody(t, plays));
+      if (t.media === "tv" && t.id && status.editable) await numbersOf(t).then((all) => body.replaceChildren(...linkBody(t, plays, all)), () => {});  // MetaDB busy: shown without
+    } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
   } }, h("summary", {},
     h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
     h("div", { class: "names" }, h("span", {}, named(t.name, t.server_year), " → ", t.id ? h("b", {}, t.title || t.id, t.year ? ` (${t.year})` : "") : h("span", { class: "err" }, "not found on MetaDB")),
@@ -467,32 +472,62 @@ function linkRow(t) {
         t.media === "tv" ? `${t.plays} episode${t.plays === 1 ? "" : "s"}` : "movie", t.failed ? `${t.failed} not placed` : null].filter(Boolean).join(" · "))),
     t.id ? h("div", { class: "to" }, sites(t)) : null), body);
 }
-const sameMatch = (x, m) => x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name) && String(x.year || "") === String(m.year || "") && (x.on_season || 0) === (m.on_season || 0);
-function seasonRow(t, season) {  // whose numbers this season's files have: worked out, or picked here
+const sameMatch = (x, m) => x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name) && String(x.year || "") === String(m.year || "") && (x.on_season ?? "") === (m.on_season ?? "");
+// Whose numbers the files of a season (0: the whole show) have: worked out for each episode, or picked here.
+function numberedBy(t, season) {
   const m = { name: t.name, media: "tv", id: t.id, ...(t.server_year ? { year: t.server_year } : {}), on_season: season }, now = matches.find((x) => sameMatch(x, m));
-  const said = h("span", { class: "muted", role: "status", "aria-live": "polite" }, now ? " Picked by you. Watched episodes of this season are sent again that way, once." : "");
-  const select = h("select", { "aria-label": `Who numbers season ${season}`, onchange: async () => {
+  const said = h("span", { class: "muted", role: "status", "aria-live": "polite" }, now ? " Picked by you. What you've watched of it is sent again that way, once." : "");
+  const select = h("select", { "aria-label": season ? `Who numbers season ${season}` : "Who numbers this show", onchange: async () => {
     try { matches = await api("/api/matches"); } catch (err) { said.textContent = ` ${err.message}`; return; }  // saving sends the whole list
     const rest = matches.filter((x) => !sameMatch(x, m));
-    if (!await saveMatches(select.value ? [...rest, { ...m, numbering: select.value }] : rest, `Season ${season} of ${t.name}: saved.`)) said.textContent = ` ${$("m-msg").textContent}`;
-  } }, [["", "Automatic"], ["tmdb", "TMDB"], ["tvdb-default", "TheTVDB"]].map(([v, name]) => h("option", { value: v, selected: (now ? now.numbering : "") === v ? "" : null }, name)));
-  return h("tr", {}, h("td", { colspan: "3" }, h("b", {}, `Season ${season}`), " numbered by ", select, said));
+    if (!await saveMatches(select.value ? [...rest, { ...m, numbering: select.value }] : rest, `${t.name}${season ? ` season ${season}` : ""}: saved.`)) said.textContent = ` ${$("m-msg").textContent}`;
+  } }, [["", season ? "Same as the show" : "Automatic"], ["tmdb", "TMDB"], ["tvdb-default", "TheTVDB"]].map(([v, name]) => h("option", { value: v, selected: (now ? now.numbering : "") === v ? "" : null }, name)));
+  return [select, said];
 }
-function linkBody(t, plays) {
-  let season = 0;
-  const ids = Object.entries(t.ids || {}).map(([k, v]) => `${SITES[k] || k} ${v}`).join(", ");
+const numbers = new Map();  // MetaDB's id -> its seasons on TMDB, and on TheTVDB with the TMDB episode each one is
+async function numbersOf(t) {
+  if (!numbers.has(t.id)) {
+    const [show, tvdb] = await Promise.all([api(`/api/show?id=${t.id}`), api(`/api/order?id=${t.id}`).catch(() => [])]);  // not every show is on TheTVDB
+    numbers.set(t.id, { tmdb: new Map(show.seasons.map((x) => [x.season, x.episodes || 0])), tvdb: new Map(tvdb.map((x) => [x.season, x.episodes])) });
+  }
+  return numbers.get(t.id);
+}
+const code = (s, e) => `S${String(s).padStart(2, "0")}E${String(e).padStart(2, "0")}`;
+const onServer = (label) => (label.match(/S(\d+)E(\d+)(?:-E\d+)?$/) || []).slice(1).map(Number);
+// Each play's number on TheTVDB: the episode there that is the same TMDB one, or that only TheTVDB has.
+function onTvdb(p, all) {
+  const [s, e] = onServer(p.label), own = ((all.tvdb.get(s) || [])[e - 1]);
+  if (p.season === null || p.season === undefined) return own && !own.tmdb ? [s, e] : null;
+  if (own && own.on === p.season && own.tmdb === p.episode) return [s, e];
+  for (const [season, eps] of all.tvdb) for (const x of eps) if (x.on === p.season && x.tmdb === p.episode) return [season, x.episode];
+  return null;
+}
+function whose(season, plays, all) {
+  if (!plays.length) return "";  // "TheTVDB's numbers (26 episodes). TMDB has 24."
+  const tmdb = all.tmdb.get(season) || 0, tvdb = (all.tvdb.get(season) || []).length, has = (n, who) => `${who} has ${n || "no"} episode${n === 1 ? "" : "s"}`;
+  const like = (count, at) => plays.every((p) => { const [s, e] = onServer(p.label), x = at(p); return p.season === null ? e <= count : x && x[0] === s && x[1] === e; });  // null: not placed
+  const isTmdb = like(tmdb, (p) => [p.season, p.episode]), isTvdb = like(tvdb, (p) => onTvdb(p, all));
+  return `${isTmdb && isTvdb ? "Matches TMDB and TheTVDB" : isTvdb ? "Matches TheTVDB" : isTmdb ? "Matches TMDB" : "Matches neither all the way"}: ${
+    tmdb === tvdb ? `${tmdb} episode${tmdb === 1 ? "" : "s"} on both` : `${has(tvdb, "TheTVDB")}, ${has(tmdb, "TMDB")}`}.`;
+}
+function linkBody(t, plays, all) {
+  const ids = Object.entries(t.ids || {}).map(([k, v]) => `${SITES[k] || k} ${v}`).join(", "), tv = t.media === "tv", pick = tv && status.editable && t.id;
   plays.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  let season = 0;
   return [h("p", { class: "muted" }, ids ? `IDs from your server: ${ids}. ` : "Your server gave no IDs for it. ",
       status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, year: t.server_year, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
-    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "On MetaDB"), h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
-      const failed = ["skipped", "not_counted", "unaired", "uncountable"].includes(p.result);
-      const s = t.media === "tv" && status.editable && t.id ? Number((p.label.match(/S(\d+)E\d+[^S]*$/) || [])[1] || 0) : 0, head = s && s !== season ? seasonRow(t, season = s) : null;
-      return [head, h("tr", {}, h("td", {}, t.media === "tv" ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
-        h("td", {}, p.season === 0 ? `S00E${String(p.episode).padStart(2, "0")}, a special` : failed ? "–" : t.media === "tv" ? `S${String(p.season).padStart(2, "0")}E${String(p.episode).padStart(2, "0")}` : t.title,
-          p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
+    pick ? h("p", {}, "This show is numbered by ", numberedBy(t, 0)) : null,
+    h("div", { class: "wide" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "MetaDB"), tv ? [h("th", {}, "TheTVDB"), h("th", {}, "TMDB")] : null, h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
+      const failed = ["skipped", "not_counted", "unaired", "uncountable"].includes(p.result), special = p.season === 0, there = p.season > 0 || special ? code(p.season, p.episode) : "–";
+      const s = tv ? onServer(p.label)[0] || 0 : 0, tvdb = tv && all && p.id === t.id ? onTvdb(p, all) : null;
+      const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;
+      season = s || season;
+      return [head, h("tr", {}, h("td", {}, tv ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
+        h("td", {}, failed ? "–" : tv ? there : t.title, p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
+        tv ? [h("td", {}, all ? (tvdb ? code(...tvdb) : "–") : ""), h("td", {}, there, special ? h("small", { class: "muted" }, " special") : null)] : null,
         h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
-          status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, year: t.server_year, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"))];
-    }).filter(Boolean)))];
+          status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, year: t.server_year, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : tv ? EPISODE_BY[p.by] || p.by : "Same as the title"))];
+    }).filter(Boolean))))].filter(Boolean);
 }
 function renderLinks() {
   const q = $("ln-search").value.trim().toLowerCase(), shown = links.filter((t) => `${t.name} ${t.title || ""}`.toLowerCase().includes(q));

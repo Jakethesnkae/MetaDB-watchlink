@@ -216,12 +216,12 @@ class UI(unittest.TestCase):
             self.assertEqual(self.call("/api/matches", {"matches": [{**one, **bad}]}, password="pw")[0], 400, bad)
         everything = {"name": "Ninjago", "media": "tv", "id": "t9"}
         season = {**everything, "on_season": 15, "numbering": "tvdb-default"}
-        for bad in ({"on_season": 0}, {"on_season": "15"}, {"numbering": "x"}, {"media": "movie"}, {"label": "Ninjago S15E18", "season": 1, "episode": 1}):
+        for bad in ({"on_season": -1}, {"on_season": "15"}, {"numbering": "x"}, {"media": "movie"}, {"label": "Ninjago S15E18", "season": 1, "episode": 1}):
             self.assertEqual(self.call("/api/matches", {"matches": [{**season, **bad}]}, password="pw")[0], 400, bad)
         with mock.patch.dict(bot.MATCHED, {"seasons": []}):
             for _ in range(2):
-                self.assertEqual(self.call("/api/matches", {"matches": [season]}, password="pw")[0], 200)
-            self.assertEqual([m for _, m in bot.MATCHED["seasons"]], [season], "only when it's new")
+                self.assertEqual(self.call("/api/matches", {"matches": [season, {**season, "on_season": 0}]}, password="pw")[0], 200)
+            self.assertEqual([m for _, m in bot.MATCHED["seasons"]], [season, {**season, "on_season": 0}], "only when it's new")
         self.assertEqual(self.call("/api/matches", {"matches": [everything, one, {"name": "\u9b3c\u6ec5", "media": "tv", "id": "t7"}]}, password="pw")[0], 200)
 
         sent = []
