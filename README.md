@@ -49,7 +49,7 @@ Numbered by a TheTVDB order, the order goes first and the air date backs it up. 
 | --- | --- |
 | TheTVDB splits a season TMDB keeps whole (TheTVDB S03E01 is TMDB S02E06) | MetaDB's TheTVDB order translates it, with or without an air date |
 | Absolute numbering (Plex set to TheTVDB absolute, or `numbering = "tvdb-absolute"`) | MetaDB's absolute order translates it |
-| An episode TheTVDB has but TMDB doesn't | The air date, else not counted |
+| An episode TheTVDB has but TMDB doesn't | The air date, else not counted; the episodes after it still land on the right TMDB ones |
 | Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds TMDB S02E03; without one, AniBridge's mappings |
 | Anime TMDB and TheTVDB split differently, with MetaDB's TheTVDB orders off | AniBridge's mappings, if no air date matched |
 | An anime episode AniBridge says has no TMDB counterpart | Not counted |

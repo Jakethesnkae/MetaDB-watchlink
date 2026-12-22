@@ -153,8 +153,11 @@ var (
 	specialsName   = regexp.MustCompile(`(?i)^specials?$`)
 )
 
+// unlinked: in an orderMap, an episode the order lists that MetaDB found no TMDB episode for.
+var unlinked = [2]int{-1, -1}
+
 // orderMap: {(season, episode) in an order: TMDB's (season, episode)}. An absolute order is one long season 1; others
-// are grouped by season ("Season 2", "Specials"), numbered by position. Episodes not matched to TMDB are left out.
+// are grouped by season ("Season 2", "Specials"), numbered by position. Episodes not matched to TMDB are unlinked.
 func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 	if absolute {
 		all := OrderGroup{Name: "Season 1"}
@@ -176,6 +179,7 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 			continue // a group that isn't a season: no numbers to map from
 		}
 		for i, e := range g.Episodes {
+			out[[2]int{season, i + 1}] = unlinked
 			if e.Season != nil && e.Episode != nil {
 				out[[2]int{season, i + 1}] = [2]int{*e.Season, *e.Episode}
 			}
@@ -205,7 +209,7 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 			return 0, 0, false, err
 		}
 		p, ok := m[[2]int{season, episode}]
-		return p[0], p[1], ok, nil
+		return p[0], p[1], ok && p != unlinked, nil
 	}
 	switch {
 	case numbering == "anidb":
@@ -220,6 +224,33 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 		return s, e, ok, err
 	}
 	return byOrder("tvdb-default")
+}
+
+// onlyOnTvdb: for an episode nothing placed, whether its plain number would log another one: TheTVDB's order lists it
+// unlinked, and the TMDB episode that number lands on is a different episode there. (Unlinked alone proves nothing:
+// MetaDB also leaves one unlinked when TheTVDB's and TMDB's dates and titles disagree. And a number TheTVDB doesn't
+// list isn't TheTVDB's.)
+func onlyOnTvdb(t *Title, key string, season, episode int, numbering string) (bool, error) {
+	if numbering == "tmdb" || numbering == "anidb" {
+		return false, nil
+	}
+	if numbering == "" {
+		numbering = "tvdb-default"
+	}
+	n, _, _ := facts("tv", t, season, episode, 0)
+	if n == 0 {
+		return false, nil
+	}
+	order, err := tvdbOrder(t, numbering, key)
+	if err != nil || order[[2]int{season, episode}] != unlinked {
+		return false, err
+	}
+	for _, p := range order {
+		if p != unlinked && episodeNumber(t, p[0], p[1]) == n {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Finding a title with no ids: MetaDB's own search, proven by air dates. Plex, Emby, Jellyfin and Silo usually know
