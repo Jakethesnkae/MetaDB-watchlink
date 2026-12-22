@@ -11,6 +11,7 @@ config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what w
 `connect simkl|tmdb|stremio` signs in once and prints the settings to paste.
 """
 
+import http.client
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import sys
 import threading
 import time
 import tomllib
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -124,13 +126,13 @@ def load_events():
         pass
 
 
-# Plays that couldn't be placed, tried again by themselves: after a restart (so after every update), once a day (MetaDB
-# or TMDB may have added what was missing), and when a match is pinned.
+# Plays that couldn't be placed, tried again by themselves: after an update, once a day (MetaDB or TMDB may have added
+# what was missing), and when a match is pinned. A restart carries on with the round it stopped.
 UNPLACED = ("not_counted", "skipped")  # a match by hand can fix these
 FAILED = (*UNPLACED, "unaired", "uncountable")  # tried again
-RETRY = {}  # source id -> {play_id: the play}
+RETRY = {}  # source id -> {play_id: the play, and when it was last "tried"}
+BUILD = str(os.path.getmtime(__file__))  # differs in every image: how an update is told from a restart
 MATCHED = {"at": "", "seasons": []}  # when a match was last made by hand (its plays are tried again at once), and each season's new numbering: (when, match)
-RETRY_SINCE = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # sources not retried after this are due
 
 
 def play_id(play):
@@ -156,10 +158,10 @@ def note_outcome(sid, play, result):
     """Keeps a play that couldn't be placed for later, or drops it once it is."""
     waiting, pid = RETRY.setdefault(sid, {}), play_id(play)
     if result in FAILED:
-        kept = {**play, "at": iso(play["at"]) if play["at"] else None}
-        if waiting.get(pid) == kept:
-            return
+        known, kept = waiting.get(pid), {**play, "at": iso(play["at"]) if play["at"] else None, "tried": iso(datetime.now(timezone.utc))}
         waiting[pid] = kept
+        if known and {**known, "tried": ""} == {**kept, "tried": ""}:
+            return  # only the time is new: save_seen writes it
         while len(waiting) > MAX_EVENTS:
             del waiting[next(iter(waiting))]
     elif waiting.pop(pid, None) is None:
@@ -274,7 +276,7 @@ def explain_earlier(cfg, prof, src, sid, since, undated, seconds=120):
         log(f"{sid}: looking at how earlier plays are matched, for the Matching tab (once; nothing is sent)")
         try:
             found = FETCH[src["type"]](src, since, undated)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except Exception as e:  # as in sync_profile
             log(f"{sid}: can't read the history: {e}")
             return False
         BACKLOG[sid] = sorted((p for p in found if p.get("kind", "watched") == "watched"), key=lambda p: p["at"] or EPOCH)
@@ -624,7 +626,7 @@ def send(watchlink, key, play, dry_run, look=False):
                 say(f"  skipped {play['label']}: {msg or e.code}")
                 return "skipped", msg or f"the Watchlink server answered {e.code}", None, None
             problem = msg or f"the matcher answered {e.code}"
-        except OSError as e:
+        except (OSError, http.client.HTTPException, ValueError) as e:  # not there, cut off, or not JSON
             problem = str(e)
         if not waits:
             raise Unreachable(problem)
@@ -697,6 +699,10 @@ def load_state():
             return json.load(f)
     except FileNotFoundError:
         return {}
+    except ValueError:  # cut short by a power cut, say
+        os.replace(STATE, STATE + ".broken")
+        log(f"{STATE} can't be read, so everything is read again (nothing doubles on MetaDB). The old file is kept as {STATE}.broken")
+        return {}
 
 
 def save_state(state):
@@ -725,17 +731,19 @@ def sync_profile(cfg, prof, state, dry_run):
             if not first:
                 log(f"{sid}: also looking for older items marked as watched by hand (once; it can take a few minutes)")
         st = dict(st, sent=dict(st.get("sent") or {}))  # a copy: a dry run must not move where the real sync is up to
-        due = not dry_run and st.get("retried", "") <= max(RETRY_SINCE["at"], iso(datetime.now(timezone.utc) - timedelta(days=1)))
+        due = not dry_run and (st.get("build") != BUILD or st.get("retried", "") <= iso(datetime.now(timezone.utc) - timedelta(days=1)))
+        if due and not first and st.get("round", [""])[0] != BUILD:  # a new round, kept so a restart doesn't begin it again
+            st["round"] = [BUILD, began]
+            state[sid] = {**(state.get(sid) or {}), "round": st["round"]}
+            save_state(state)
         log(f"{sid}: reading history" + (" (the first import can take a few minutes)" if first and st["undated"] else f" since {st['cursor']}"))
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
-            again = []
             matched = not dry_run and not first and MATCHED["at"] and st.get("matched", "") <= MATCHED["at"]
-            if matched and not due:
-                matches = load_matches()
-                again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values() if pinned(p, matches)]
+            matches = load_matches() if matched else []
+            again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values()
+                     if due and not first and p.get("tried", "") < st["round"][1] or pinned(p, matches)]
             if due and not first:
-                again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values()]
                 failed = failed_before(sid) if "retried" not in st else None
                 if failed:
                     log(f"{sid}: looking up {len(failed)} item(s) that couldn't be placed before, to try them again (once)")
@@ -743,7 +751,7 @@ def sync_profile(cfg, prof, state, dry_run):
                     oldest = parse_time(min(dates)) - timedelta(seconds=1) if dates else parse_time(st["cursor"])
                     again = [p for p in FETCH[src["type"]](plain_src, oldest, len(dates) < len(failed))
                              if (p["label"], iso(p["at"]) if p["at"] else None) in failed]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except Exception as e:  # whatever another program answers, the other sources go on
             log(f"{sid}: can't read the history: {e}")
             source_status(sid, error=f"can't read the history: {e}", checked=iso(datetime.now(timezone.utc)))
             continue
@@ -796,7 +804,8 @@ def sync_profile(cfg, prof, state, dry_run):
                 if src["type"] == "plex":
                     st["ticks"] = True
                 if due:
-                    st["retried"] = began
+                    st.update(retried=began, build=BUILD)
+                    st.pop("round", None)
                 if matched:
                     st["matched"] = began
                 state[sid] = st
@@ -881,6 +890,7 @@ def run_pass(cfg, state, dry_run):
 
 
 def save_seen():
+    save_retry()
     save_events()
     save_library()
     save_links()
@@ -953,7 +963,10 @@ def main(argv):
     while True:
         cfg = CURRENT["cfg"]
         preview, PENDING["preview"] = PENDING["preview"], False
-        run_pass(cfg, state, preview or "--dry-run" in argv or bool(cfg.get("dry_run")))
+        try:
+            run_pass(cfg, state, preview or "--dry-run" in argv or bool(cfg.get("dry_run")))
+        except Exception:  # stopping here would have Docker start it again, over and over
+            log(f"This sync stopped on an error. The next one tries again.\n{traceback.format_exc()}")
         interval = max(1, int(cfg.get("interval_minutes", 5)))
         with LOCK:
             STATUS["next_sync"] = iso(datetime.fromtimestamp(time.time() + interval * 60, timezone.utc))

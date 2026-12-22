@@ -210,7 +210,7 @@ MIT. See [LICENSE](LICENSE).
 python -m unittest discover -s tests       # the bot's, the web UI's and end to end
 ```
 
-The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the bot start it, and runs the bot against fake Plex and Jellyfin servers through it into a fake MetaDB API that logs plays as MetaDB does, with fake mapping files. CI runs both and publishes `ghcr.io/jakethesnkae/metadb-watchlink:latest` from `main`.
+The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the bot start it, and runs the bot against fake Plex and Jellyfin servers through it into a fake MetaDB API that logs plays as MetaDB does, with fake mapping files. CI runs both. Each change on `main` goes to `ghcr.io/jakethesnkae/metadb-watchlink:edge` right away, and to `:latest`, the one people run, once a night (or at once: **Actions → CI → Run workflow**).
 
 ## Not yet
 
