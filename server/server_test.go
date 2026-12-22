@@ -150,25 +150,6 @@ func TestOrderMap(t *testing.T) {
 	eq(t, orderMap(groups[1:3], true), map[[2]int][2]int{{1, 1}: {1, 1}, {1, 2}: {1, 2}, {1, 4}: {2, 1}}, "absolute: one long season 1")
 }
 
-func TestTmdbEpisodeOrder(t *testing.T) {
-	show := &Title{TmdbID: 777001}
-	orders.put(orderKey{777001, "tvdb-default"}, map[[2]int][2]int{{3, 1}: {2, 6}})
-	seasonsCache.put(777001, []Episode{{"2012-05-13", 2, 7, ""}})
-	te := func(s, e int, aired, numbering string) [3]any {
-		a, b, ok, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return [3]any{a, b, ok}
-	}
-	eq(t, te(3, 1, "2012-05-13", "tvdb-default"), [3]any{2, 6, true}, "TheTVDB numbering: its order first")
-	eq(t, te(3, 1, "2012-05-13", ""), [3]any{2, 7, true}, "unknown numbering: the air date first")
-	eq(t, te(3, 1, "", ""), [3]any{2, 6, true}, "no air date: TheTVDB's aired order")
-	eq(t, te(3, 1, "", "tmdb")[2], false, "numbered by TMDB: kept as sent")
-	eq(t, te(2, 7, "2012-05-13", "tvdb-default"), [3]any{2, 7, true}, "not in the order: the air date")
-	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
-}
-
 func TestTmdbEpisodeByTitle(t *testing.T) { // Ninjago: TheTVDB's season 15 is TMDB's 16, dated differently
 	var show Title
 	json.Unmarshal([]byte(`{"id": "t777003", "tmdb_id": 777003, "number_of_episodes": 50, "seasons": [{"season_number": 14, "episode_count": 4},
@@ -200,6 +181,25 @@ func TestTmdbEpisodeByTitle(t *testing.T) { // Ninjago: TheTVDB's season 15 is T
 		}
 		eq(t, [3]any{s, e, ok}, c.want, fmt.Sprintf("S%02dE%02d %q %q", c.season, c.episode, c.title, c.numbering))
 	}
+}
+
+func TestTmdbEpisodeOrder(t *testing.T) {
+	show := &Title{TmdbID: 777001}
+	orders.put(orderKey{777001, "tvdb-default"}, map[[2]int][2]int{{3, 1}: {2, 6}})
+	seasonsCache.put(777001, []Episode{{"2012-05-13", 2, 7, ""}})
+	te := func(s, e int, aired, numbering string) [3]any {
+		a, b, ok, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [3]any{a, b, ok}
+	}
+	eq(t, te(3, 1, "2012-05-13", "tvdb-default"), [3]any{2, 6, true}, "TheTVDB numbering: its order first")
+	eq(t, te(3, 1, "2012-05-13", ""), [3]any{2, 7, true}, "unknown numbering: the air date first")
+	eq(t, te(3, 1, "", ""), [3]any{2, 6, true}, "no air date: TheTVDB's aired order")
+	eq(t, te(3, 1, "", "tmdb")[2], false, "numbered by TMDB: kept as sent")
+	eq(t, te(2, 7, "2012-05-13", "tvdb-default"), [3]any{2, 7, true}, "not in the order: the air date")
+	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
 }
 
 func TestTargetEpisode(t *testing.T) { // the README examples of github.com/anibridge/anibridge-mappings
