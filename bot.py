@@ -880,7 +880,7 @@ def main(argv):
     while CURRENT["cfg"].get("setup"):  # not usable yet: wait for it to be fixed, in the web UI or in the file
         if seen != CURRENT["cfg"]["setup"]:
             seen = CURRENT["cfg"]["setup"]
-            log(f"{seen}\nWaiting for config.toml: fill it in under Settings in the web UI (needs WATCHLINK_UI_PASSWORD), "
+            log(f"{seen}\nWaiting to be set up: open the web UI and follow the steps, "
                 "or edit the file. Syncing starts as soon as it's valid.")
         WAKE.wait(10)
         WAKE.clear()
