@@ -339,7 +339,8 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 	}
 	if media == "tv" && t.TmdbID != 0 {
 		ps, pe, by, err := tmdbEpisode(t, key, season, episode, p.aired, p.epTitle, p.numbering)
-		if err != nil {
+		tvdbDown := err == errTvdbDown
+		if err != nil && !tvdbDown {
 			return nil, err
 		}
 		if by == "" && isAnime(t) { // MetaDB's own matching couldn't: AniBridge, for anime only
@@ -356,6 +357,8 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 		}
 		if by != "" {
 			season, episode, episodeBy = ps, pe, by
+		} else if tvdbDown && unplaced == "" {
+			unplaced = "TheTVDB isn't answering MetaDB right now, so its episode can't be told; it's tried again by itself"
 		} else if p.numbering == "anidb" && unplaced == "" {
 			unplaced = "it's numbered by AniDB (every season from 1) and nothing placed it on TMDB: no air date, no mapping"
 		} else if unplaced == "" {

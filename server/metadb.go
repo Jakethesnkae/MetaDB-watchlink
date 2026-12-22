@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -256,7 +257,10 @@ type orderKey struct {
 
 var orders = newCache[orderKey, map[[2]int][2]int](5000)
 
-// tvdbOrder is orderMap of the show's TheTVDB order (cached); empty if MetaDB doesn't have it.
+// errTvdbDown: MetaDB couldn't get the show's TheTVDB order just now, which isn't the same as there being none.
+var errTvdbDown = errors.New("TheTVDB isn't answering right now")
+
+// tvdbOrder is orderMap of the show's TheTVDB order (cached); empty if MetaDB doesn't have it, errTvdbDown if it can't say.
 func tvdbOrder(t *Title, order, key string) (map[[2]int][2]int, error) {
 	if m, ok := orders.get(orderKey{t.TmdbID, order}); ok {
 		return m, nil
@@ -267,7 +271,9 @@ func tvdbOrder(t *Title, order, key string) (map[[2]int][2]int, error) {
 		} `json:"order"`
 	}
 	err := apiGet(fmt.Sprintf("/api/v1/tv/%d/orders/%s", t.TmdbID, order), key, &o)
-	if f, ok := err.(*Fail); ok && f.Status == 404 {
+	if f, ok := err.(*Fail); ok && f.Code == "tvdb_unavailable" {
+		return nil, errTvdbDown
+	} else if ok && f.Status == 404 {
 		o.Order.Groups = nil // MetaDB without TheTVDB, or a show TheTVDB doesn't have
 	} else if err != nil {
 		return nil, err

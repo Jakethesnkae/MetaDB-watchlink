@@ -434,3 +434,32 @@ func TestWrites(t *testing.T) {
 	ok, _ = addToWatchlist(key, "movie", &Title{ID: "m8"})
 	eq(t, [2]any{ok, sent[len(sent)-1]}, [2]any{true, "PUT /api/v1/me/watchlist/movie/m8 "}, "added")
 }
+
+// TheTVDB not answering MetaDB: what the date places still counts, nothing is guessed, and "none" isn't remembered.
+func TestTvdbNotAnswering(t *testing.T) {
+	down := true
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			w.WriteHeader(404)
+			w.Write([]byte(`{"error":{"code":"tvdb_unavailable","message":"x"}}`))
+			return
+		}
+		w.Write([]byte(`{"order":{"groups":[{"name":"Season 3","episodes":[{"season":2,"episode":6}]}]}}`))
+	}))
+	defer api.Close()
+	defer func(was string) { metadbAPI = was }(metadbAPI)
+	metadbAPI = api.URL
+	show := &Title{ID: "t777009", TmdbID: 777009}
+	titles.put([2]string{"tv", "777009"}, show)
+	seasonsCache.put(777009, []Episode{{"2012-05-13", 2, 7, ""}})
+	s, e, by, err := tmdbEpisode(show, "k", 3, 1, "2012-05-13", "", "tvdb-default")
+	eq(t, []any{s, e, by, err}, []any{2, 7, "date", nil}, "the air date places it")
+	_, _, _, err = tmdbEpisode(show, "k", 3, 1, "", "", "tvdb-default")
+	eq(t, err, errTvdbDown, "nothing else can")
+	got, err := (&server{}).place("tv", "777009", "k", &play{season: 3, episode: 1, numbering: "tvdb-default"})
+	eq(t, err, nil, "the sync goes on")
+	eq(t, []any{got["progress"], got["uncountable"]}, []any{nil, false}, "not counted for now, and tried again")
+	down = false
+	s, e, by, err = tmdbEpisode(show, "k", 3, 1, "", "", "tvdb-default")
+	eq(t, []any{s, e, by, err}, []any{2, 6, "tvdb-order", nil}, "asked again once it answers")
+}
