@@ -47,7 +47,8 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 | Rated | A rating saved on MetaDB |
 | Watchlist | Added to your MetaDB watchlist |
 | Kept | MetaDB already had it: a newer rating, or the title is already being watched |
-| Not counted | Found the title, but not an episode TMDB counts: a special, an episode only TheTVDB has, or one TMDB doesn't list yet |
+| Not counted | Found the title, but not the episode: usually one TMDB doesn't list yet |
+| Can't be counted | A special, or an episode only TheTVDB has. MetaDB counts TMDB's regular episodes, so there's nothing to match it to |
 | Not aired yet | The episode hasn't aired yet on TMDB. It's sent by itself once it has |
 | Skipped | Couldn't be matched for sure. The reason is shown; **Match** fixes it |
 | Preview | What a dry run would have sent |

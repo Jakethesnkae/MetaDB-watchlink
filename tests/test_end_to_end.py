@@ -265,9 +265,9 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn("t999", LOGGED)
         for line in ("logged Game of Thrones S01E01 -> t87",
                      "skipped Deleted Movie: No movie on MetaDB matches 'Deleted Movie'",
-                     "Game of Thrones S00E01: not counted, specials aren't counted",
+                     "Game of Thrones S00E01: not counted, it's a special on TMDB",
                      "logged Game of Thrones (2011) S01E03 -> t87",            # found by title and year, then by air date: S02E03
-                     "Game of Thrones (2011) S00E01: not counted, specials",   # aired with TMDB's special
+                     "Game of Thrones (2011) S00E01: not counted, it's a special",   # aired with TMDB's special
                      "logged Game of Thrones S01E04 -> t87",                   # no year: the air date ruled the remake out -> S02E04
                      "skipped Game of Thrones S01E01: No show on MetaDB matches 'Game of Thrones' with an episode that aired then",
                      "logged Game of Thrones S03E01 -> t87",                   # TheTVDB's numbering -> TMDB S02E06
@@ -295,6 +295,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(saved[f"jake:plex:{self.fakes}"].pop("linked"), 2)
         show = bot.LINKS[f"jake:plex:{self.fakes}"]["tv:Game of Thrones:"]
         self.assertEqual((show["title"], show["title_by"], show["links"]), ("Game of Thrones", "tmdb", {"tmdb": 1399}), "how it was matched, for the Matching tab")
+        special = show["plays"]["Game of Thrones S00E01"]
+        self.assertEqual((special["result"], special["season"]), ("uncountable", 0), "no match by hand would help")
         self.assertEqual({k: show["plays"]["Game of Thrones S03E01"][k] for k in ("season", "episode", "by")}, {"season": 2, "episode": 6, "by": "tvdb-order"})
         self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}, "ticks": True}, "skipped plays still move on")
 

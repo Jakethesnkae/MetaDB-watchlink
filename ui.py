@@ -88,15 +88,22 @@ def save_matches(matches):
         year = str(m.get("year") or "")
         if year and not re.fullmatch(r"\d{4}", year):
             return f"{m['name']}: that isn't a year."
+        if "on_season" in m:  # how one season is numbered
+            episode = {k: m.get(k) for k in ("on_season", "numbering")}
+            if m["media"] != "tv" or m.get("label") or type(m["on_season"]) is not int or not 1 <= m["on_season"] <= 99999 or m.get("numbering") not in ("tmdb", "tvdb-default"):
+                return "Pick TMDB or TheTVDB for one season of a show."
         mid = str(m.get("id") or "").strip()
         if not bot.MATCH_ID_RE.match(mid):
             return f"{m['name']}: use a MetaDB id (t87, m1042), a TMDB id (1399), tvdb-81189, anidb-9541 or imdb-tt0944947."
         clean.append({"name": str(m["name"]).strip(), "media": m["media"], "id": mid, **({"year": int(year)} if year else {}), **episode})
+    before = bot.load_matches()
     tmp = bot.MATCHES_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(clean, f, indent=2)
     os.replace(tmp, bot.MATCHES_FILE)
-    bot.MATCHED["at"] = bot.iso(bot.datetime.now(bot.timezone.utc))  # what this may fix is tried again now
+    now = bot.iso(bot.datetime.now(bot.timezone.utc))
+    bot.MATCHED["seasons"] += [(now, m) for m in clean if "on_season" in m and m not in before]
+    bot.MATCHED["at"] = now  # what this may fix is tried again now
     bot.WAKE.set()
     return None
 
@@ -117,7 +124,7 @@ def metadb(path, params=None):
 
 
 def find(path, q):
-    """/api/search?media=&q=, /api/show?id= (its seasons) and /api/season?id=&season= (its episodes)."""
+    """/api/search?media=&q=, /api/show?id= (its seasons), /api/order?id= (those of TheTVDB) and /api/season?id=&season= (its episodes)."""
     if path == "/api/search":
         media, words = q.get("media"), q.get("q", "").strip()[:200]
         if media not in ("tv", "movie") or not words:
@@ -132,6 +139,14 @@ def find(path, q):
         t = metadb(f"/tv/{q['id']}")
         return {"id": t["id"], "title": t.get("name"), "seasons": [{"season": s["season_number"], "name": s.get("name"), "episodes": s.get("episode_count")}
                                                                   for s in t.get("seasons") or [] if s.get("season_number") and aired(s)]}  # MetaDB doesn't count specials
+    if path == "/api/order":  # each TheTVDB episode, and the TMDB one MetaDB pairs it with
+        out = []
+        for g in (metadb(f"/tv/{q['id']}/orders/tvdb-default").get("order") or {}).get("groups") or []:
+            n = re.search(r"(\d+)$", (g.get("name") or "").strip())  # not Specials
+            if n:
+                out.append({"season": int(n[1]), "episodes": [{"episode": i, "name": e.get("name"), "aired": e.get("airDate"), "on": e.get("season"), "tmdb": e.get("episode")}
+                                                               for i, e in enumerate(g.get("episodes") or [], 1) if (e.get("airDate") or "") <= tomorrow]})
+        return out
     if not re.fullmatch(r"\d{1,5}", q.get("season", "")):
         raise ValueError("Which season?")
     return [{"episode": e["episode_number"], "name": e.get("name"), "aired": e.get("air_date")}
@@ -288,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
         # app holds no data (it asks the API, which checks the cookie) and goes to /login when the API says so.
         if u.path in ("/", "/login"):
             return self.answer(200, PAGE if u.path == "/" else LOGIN, "text/html; charset=utf-8")
-        finding = u.path in ("/api/search", "/api/show", "/api/season")
+        finding = u.path in ("/api/search", "/api/show", "/api/order", "/api/season")
         if not self.allowed(changes=finding or u.path in ("/api/config", "/api/connect", "/api/setup")):
             return
         if finding:
