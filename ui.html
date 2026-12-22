@@ -100,6 +100,14 @@
   .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .card b { display: block; margin-top: 8px; font-size: 14px; line-height: 1.35; }
   .card small { display: block; color: var(--muted); font-size: 12.5px; }
+  dialog { width: min(640px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+  dialog::backdrop { background: rgba(2, 4, 10, .65); backdrop-filter: blur(4px); }
+  dialog form { display: flex; gap: 8px; margin: 12px 0; } dialog form input { flex: 1; min-width: 0; }
+  dialog input, dialog select { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+  .pick { display: flex; gap: 12px; align-items: center; width: 100%; padding: 8px; margin: 0 0 4px; text-align: left; cursor: pointer; background: none; border: 1px solid transparent; border-radius: 10px; }
+  .pick:hover, .pick.same { background: var(--panel2); border-color: var(--line); }
+  .pick .poster { width: 40px; flex: none; border-radius: 6px; font-size: 16px; }
+  .pick b, .pick small { display: block; } .pick small { color: var(--muted); }
   .bar { height: 4px; border-radius: 4px; background: var(--panel2); margin-top: 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .head { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
@@ -137,7 +145,7 @@
     <a href="#movies" data-page="movies"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4"/></svg>Movies</a>
     <div class="group">Sync</div>
     <a href="#history" data-page="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>History</a>
-    <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Matches</a>
+    <a href="#matches" data-page="matches"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>Matching</a>
     <a href="#logs" data-page="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></svg>Logs</a>
     <div class="group">System</div>
     <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
@@ -203,17 +211,14 @@
 
     <section data-page="matches" hidden>
       <div class="panel">
-        <h2>Pinned matches <small>used before anything else</small></h2>
-        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span>, <span class="mono">anidb-…</span> or <span class="mono">imdb-tt…</span>. Plays of that title that were skipped or not counted are tried again straight away.</p>
-        <div class="form" id="matchform">
-          <label>Title on your server<input id="m-name" type="text" required size="28"></label>
-          <label>Kind<select id="m-media"><option value="tv">Show</option><option value="movie">Movie</option></select></label>
-          <label>MetaDB id<input id="m-id" type="text" required size="14" placeholder="t87"></label>
-          <button class="btn primary" id="m-add" type="button">Pin</button>
-          <span id="m-msg" class="msg" role="status" aria-live="polite"></span>
-        </div>
+        <div class="head"><h2>Needs a match</h2><span class="pill" id="un-count"></span><span class="grow"></span>
+          <input id="un-search" type="search" placeholder="Filter" aria-label="Filter what needs a match"></div>
+        <p class="muted" style="margin-top:0">Watchlink couldn't place these on MetaDB. Press <b>Match</b> and pick what it is: it's sent straight away. Nothing here has to be done; Watchlink also tries them again by itself.</p>
+        <p id="m-msg" class="msg" style="margin-left:0" role="status" aria-live="polite"></p>
+        <div id="unplaced"></div>
       </div>
-      <div class="panel"><table><thead><tr><th>Title on your server</th><th>Kind</th><th>MetaDB</th><th></th></tr></thead><tbody id="matchrows"></tbody></table></div>
+      <div class="panel"><h2>Your matches <small>used before anything else</small></h2>
+        <table><thead><tr><th>On your server</th><th>On MetaDB</th><th></th></tr></thead><tbody id="matchrows"></tbody></table></div>
     </section>
 
     <section data-page="logs" hidden>
@@ -234,7 +239,7 @@
         <h2>MetaDB Watchlink <small id="about-version"></small></h2>
         <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers. It also brings in your history, ratings and watchlist from Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB and FlickList.</p>
         <ul>
-          <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match pinned under Matches, or else the title and year, proven by an episode's air date.</li>
+          <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match you made under Matching, or else the title and year, proven by an episode's air date.</li>
           <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode. For anime, AniBridge's mappings are the fallback, and AniList, MyAnimeList, Kitsu and SIMKL IDs are understood through AniBridge and animeApi.</li>
           <li><b>Safe:</b> progress only moves forward, and nothing on MetaDB is ever removed. A rating made later on MetaDB wins over an older one, and a title you're watching isn't put back on your watchlist. Anything that can't be proven is skipped and listed under History.</li>
         </ul>
@@ -242,6 +247,14 @@
       </div>
     </section>
   </main>
+  <dialog id="picker" aria-labelledby="p-title">
+    <div class="head"><h2 id="p-title"></h2><span class="grow"></span><button class="btn small" id="p-close" type="button">Close</button></div>
+    <p class="muted" id="p-hint"></p>
+    <form id="p-form"><input id="p-q" type="search" aria-label="Title on MetaDB"><button class="btn primary" type="submit">Search</button></form>
+    <p id="p-msg" class="msg" role="status" aria-live="polite"></p>
+    <div id="p-body"></div>
+    <p class="muted" style="font-size:12px;margin-bottom:0">From MetaDB, with data from TMDB.</p>
+  </dialog>
 </div>
 
 <script>
@@ -250,8 +263,8 @@ const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchang
 const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo", tautulli: "Tautulli", tracearr: "Tracearr", kodi: "Kodi", stremio: "Stremio",
   simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
-const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matches", logs: "Logs", settings: "Settings", about: "About" };
-let status = null, filter = "", page = "dashboard", matches = [];
+const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
+let status = null, filter = "", page = "dashboard", matches = [], unplaced = [];
 
 // Builds elements with their text set safely: titles come from media servers.
 function h(tag, attrs = {}, ...kids) {
@@ -299,9 +312,9 @@ function renderStatus() {
   }
   $("signout").hidden = !s.editable;
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
-  for (const id of ["sync", "preview", "m-add"]) {
-    $(id).disabled = !s.editable || (id !== "m-add" && !!(s.syncing || s.setup));
-    $(id).title = !s.editable ? "Set ui_password in config.toml to use this" : id === "m-add" ? "" : s.setup ? "Fill in config.toml first"
+  for (const id of ["sync", "preview"]) {
+    $(id).disabled = !s.editable || !!(s.syncing || s.setup);
+    $(id).title = !s.editable ? "Set ui_password in config.toml to use this" : s.setup ? "Fill in config.toml first"
       : id === "preview" ? "Check what would be sent, without sending anything" : "Check for new plays now";
   }
   const total = { logged: 0, not_counted: 0, skipped: 0 };
@@ -323,7 +336,7 @@ function renderStatus() {
 function eventRow(e) {
   const link = e.id && status ? h("a", { href: `${status.metadb_url}/${e.media}/${e.id}`, target: "_blank", rel: "noopener" }, "on MetaDB") : null;
   const fix = status && status.editable && e.name && (e.result === "skipped" || e.result === "not_counted")
-    ? h("button", { class: "btn small", type: "button", onclick: () => pinFrom(e) }, "Pin a match") : null;
+    ? h("button", { class: "btn small", type: "button", onclick: () => openMatch(e) }, "Match") : null;
   return h("div", { class: "event" },
     h("div", { class: "when", title: e.at }, ago(e.at)),
     h("div", { class: "what" }, e.label, " ", h("span", { class: "muted", style: "font-weight:400" }, `· ${SERVERS[e.source.split(":")[1]] || ""}`)),
@@ -343,6 +356,7 @@ async function refresh() {
         : [h("div", { class: "empty" }, page === "history" ? "Nothing here yet." : "No plays yet. The first sync starts with the bot.")]));
     }
     if (LIBRARY[page]) await loadLibrary();
+    if (page === "matches") await loadMatches();
     if (page === "logs") $("logs").textContent = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
   } catch (err) { $("state").textContent = `Can't reach the bot: ${err.message}`; }
 }
@@ -366,27 +380,81 @@ async function loadLibrary() {
 }
 
 async function loadMatches() {
-  matches = await api("/api/matches");
-  $("matchrows").replaceChildren(...(matches.length ? matches.map((m, i) => h("tr", {},
-    h("td", {}, m.name), h("td", {}, m.media === "tv" ? "Show" : "Movie"),
-    h("td", { class: "mono" }, status ? h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id) : m.id),
-    h("td", {}, status && status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((_, j) => j !== i)) }, "Remove") : null)))
-    : [h("tr", {}, h("td", { colspan: "4", class: "empty" }, "No pinned matches."))]));
+  [matches, unplaced] = await Promise.all([api("/api/matches"), api("/api/unplaced")]);
+  renderUnplaced();
+  $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
+    h("td", {}, m.label || m.name, h("small", { class: "muted" }, m.label ? "" : m.media === "tv" ? " · whole show" : " · movie")),
+    h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : ""),
+    h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => x !== m), "Removed.") }, "Remove") : null)))
+    : [h("tr", {}, h("td", { colspan: "3", class: "empty" }, "None yet."))]));
 }
-async function saveMatches(next) {
+function renderUnplaced() {
+  const q = $("un-search").value.trim().toLowerCase(), shown = unplaced.filter((e) => e.label.toLowerCase().includes(q));
+  $("un-count").textContent = unplaced.length;
+  $("unplaced").replaceChildren(...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
+    ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : []));
+}
+async function saveMatches(next, said) {
   $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";
-  try { await post("/api/matches", { matches: next }); $("m-msg").className = "msg good"; $("m-msg").textContent = "Saved."; await loadMatches(); return true; }
+  try { await post("/api/matches", { matches: next }); $("m-msg").className = "msg good"; $("m-msg").textContent = said; await loadMatches(); setTimeout(refresh, 1500); return true; }
   catch (err) { $("m-msg").className = "msg bad"; $("m-msg").textContent = err.message; return false; }
 }
-function pinFrom(e) {
-  location.hash = "#matches";
-  $("m-name").value = e.name; $("m-media").value = e.media; $("m-id").value = ""; $("m-id").focus();
+
+// Matching one play by hand: find the title, then (for an episode) the episode.
+let picking = null;
+const isEpisode = (e) => e.media === "tv" && /S\d+E\d+$/.test(e.label);
+async function picker(work) {  // shows what's going on while MetaDB answers; a slower earlier answer is dropped
+  const mine = picking; $("p-msg").className = "msg"; $("p-msg").textContent = "Looking on MetaDB…";
+  const turn = mine.turn = (mine.turn || 0) + 1;
+  try { const kids = await work(); if (picking !== mine || mine.turn !== turn) return; $("p-msg").textContent = ""; $("p-body").replaceChildren(...kids); $("p-body").querySelector(".same")?.scrollIntoView({ block: "center" }); }
+  catch (err) { if (picking === mine && mine.turn === turn) { $("p-msg").className = "msg bad"; $("p-msg").textContent = err.message; } }
 }
-$("m-add").addEventListener("click", async () => {
-  const m = { name: $("m-name").value.trim(), media: $("m-media").value, id: $("m-id").value.trim() };
-  const rest = matches.filter((x) => !(x.media === m.media && x.name.toLowerCase() === m.name.toLowerCase()));
-  if (await saveMatches([...rest, m])) { $("m-name").value = ""; $("m-id").value = ""; }
-});
+function openMatch(e) {
+  picking = { e };
+  $("p-title").textContent = e.label; $("p-q").value = (e.name || "").replace(/\s*\(\d{4}\)$/, "");
+  $("p-hint").textContent = e.detail || ""; $("p-body").replaceChildren();
+  $("picker").showModal();
+  if (isEpisode(e) && e.id) pickSeason(e.id); else if ($("p-q").value) searchTitles();
+}
+function searchTitles() {
+  const { e } = picking, q = $("p-q").value.trim();
+  return picker(async () => {
+    const found = await api(`/api/search?media=${e.media}&q=${encodeURIComponent(q)}`);
+    return found.length ? found.map((t) => h("button", { class: "pick", type: "button", onclick: () => isEpisode(e) ? pickSeason(t.id) : choose({ id: t.id }, t.title) },
+      h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.title || "?").slice(0, 1)),
+      h("span", {}, h("b", {}, t.title), h("small", {}, t.year)))) : [h("div", { class: "empty" }, "Nothing found. Try another title, or its original one.")];
+  });
+}
+function pickSeason(id, season) {
+  const { e } = picking, [, s, n] = e.label.match(/S(\d+)E(\d+)$/).map(Number);
+  return picker(async () => {
+    if (!picking.show || picking.show.id !== id) picking.show = await api(`/api/show?id=${id}`);
+    const show = picking.show;
+    if (!show.seasons.length) return [h("div", { class: "empty" }, "MetaDB lists no episodes for this show.")];
+    const now = show.seasons.find((x) => x.season === (season || s)) || show.seasons[show.seasons.length - 1];
+    const eps = await api(`/api/season?id=${id}&season=${now.season}`);
+    const select = h("select", { "aria-label": "Season", onchange: (ev) => pickSeason(id, Number(ev.target.value)) },
+      show.seasons.map((x) => h("option", { value: x.season, selected: x === now ? "" : null }, `${x.name && x.name !== `Season ${x.season}` ? `${x.season}: ${x.name}` : `Season ${x.season}`} (${x.episodes || 0})`)));
+    return [h("p", {}, h("b", {}, show.title), " ", select, " ",
+        h("button", { class: "btn small", type: "button", onclick: () => choose({ id: show.id }, show.title) }, `All of ${e.name || "it"} is this show`)),
+      h("p", { class: "muted" }, "Which episode is it? Not this show? Search above."),
+      ...eps.map((x) => h("button", { class: `pick${x.episode === n ? " same" : ""}`, type: "button",
+        onclick: () => choose({ id: show.id, label: e.label, season: now.season, episode: x.episode }, `${show.title} S${now.season}E${x.episode}`) },
+        h("span", {}, h("b", {}, `${x.episode}. ${x.name || "Episode " + x.episode}`), h("small", {}, x.aired || ""))))];
+  });
+}
+async function choose(match, what) {
+  const { e } = picking, m = { name: e.name || e.label, media: e.media, ...match };
+  try { matches = await api("/api/matches"); }  // saving sends the whole list: start from what's there now
+  catch (err) { $("p-msg").className = "msg bad"; $("p-msg").textContent = err.message; return; }
+  const rest = matches.filter((x) => !(x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name)));
+  $("picker").close();
+  if (page !== "matches") location.hash = "#matches";
+  await saveMatches([...rest, m], `${m.label || m.name} is ${what}. Sending it now.`);
+}
+$("p-form").addEventListener("submit", (ev) => { ev.preventDefault(); searchTitles(); });
+$("p-close").addEventListener("click", () => $("picker").close());
+$("picker").addEventListener("close", () => { picking = null; });
 
 async function loadConfig() {
   if (!status || !status.editable) {
@@ -410,7 +478,6 @@ function show() {
   document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   setMenu(false);
   if (page === "settings") loadConfig();
-  if (page === "matches") loadMatches().catch((err) => { $("m-msg").className = "msg bad"; $("m-msg").textContent = err.message; });
   refresh();
 }
 function setMenu(open) { document.body.classList.toggle("open", open); $("menu").setAttribute("aria-expanded", String(open)); }
@@ -425,6 +492,7 @@ document.querySelectorAll(".filters .btn").forEach((b) => b.addEventListener("cl
 }));
 $("search").addEventListener("input", refresh);
 $("lib-search").addEventListener("input", () => loadLibrary());
+$("un-search").addEventListener("input", renderUnplaced);
 for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
   $(id).addEventListener("click", async () => {
     renderSyncing(id);  // straight away: the bot takes a moment to say so
@@ -434,7 +502,7 @@ for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
 }
 
 show();
-setInterval(() => { if (page !== "settings" && page !== "matches") refresh(); }, 5000);
+setInterval(() => { if (page !== "settings" && !$("picker").open) refresh(); }, 5000);
 $("signout").addEventListener("click", async () => {
   await fetch("/api/logout", { method: "POST" });
   location.replace("/login");

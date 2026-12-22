@@ -84,5 +84,5 @@ The web UI never shows keys, tokens or passwords: not on the dashboard, not in H
 | `state.json` | Where each source is up to. Delete it to import everything again (plays already on MetaDB aren't doubled) |
 | `events.json` | The last 2,000 plays for History |
 | `library.json` | What's been synced, for the Anime, TV shows and Movies pages |
-| `matches.json` | Your pinned matches |
+| `matches.json` | Matches you made by hand |
 | `retry.json` | Plays that couldn't be placed, tried again by themselves |

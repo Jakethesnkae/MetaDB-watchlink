@@ -24,7 +24,7 @@
   <Requires>A MetaDB account and API key (MetaDB → Settings → API keys), and at least one of: Plex, Emby, Jellyfin, Silo, or a supported player or tracker.</Requires>
   <Config Name="Web UI port" Target="8091" Default="8091" Mode="tcp" Description="The web UI." Type="Port" Display="always" Required="true" Mask="false">8091</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/metadb-watchlink" Mode="rw" Description="config.toml, where the bot is up to, history, library and pinned matches." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/metadb-watchlink</Config>
-  <Config Name="Web UI password" Target="WATCHLINK_UI_PASSWORD" Default="" Mode="" Description="The web UI's login password, needed to use Sync now, Preview, Matches and Settings. Without it the web UI is read-only. Or set ui_password in config.toml." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Web UI password" Target="WATCHLINK_UI_PASSWORD" Default="" Mode="" Description="The web UI's login password, needed to use Sync now, Preview, Matching and Settings. Without it the web UI is read-only. Or set ui_password in config.toml." Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The user that owns the config folder: 99 is Unraid's nobody." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="The group that owns the config folder: 100 is Unraid's users." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
 </Container>

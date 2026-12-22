@@ -267,6 +267,14 @@ class Sending(unittest.TestCase):
             self.assertEqual(state[sid]["cursor"], "2025-03-01T00:00:00Z", "an old play doesn't move it back")
             self.assertEqual(sync(state), [], "not at every check")
 
+            with mock.patch.dict(bot.MATCHED, {"at": later(seconds=5)}), mock.patch.object(bot, "load_matches", lambda: [
+                    {"name": "Ninjago", "media": "tv", "id": "t1", "label": "Ninjago S15E99", "season": 1, "episode": 1}]):
+                self.assertEqual(sync(state), [], "a match for another episode doesn't resend this one")
+            state[sid].pop("matched")
+            with mock.patch.dict(bot.MATCHED, {"at": later(seconds=5)}), mock.patch.object(bot, "load_matches", lambda: [
+                    {"name": "Ninjago", "media": "tv", "id": "t1", "label": "Ninjago S15E18", "season": 16, "episode": 18}]):
+                self.assertEqual(sync(state), [18], "matched by hand: sent at once")
+
             bot.RETRY.clear()
             bot.load_retry()  # a restart: the file, and a new start time
             bot.RETRY_SINCE["at"] = later(seconds=5)

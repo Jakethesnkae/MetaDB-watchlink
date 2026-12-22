@@ -12,7 +12,7 @@ Each play needs two answers: **which title** on MetaDB, and **which episode** as
 
 In order:
 
-1. **A pinned match**, if you made one. See [Pinned matches](pinned-matches.md).
+1. **A match you made by hand**, if there is one. See [Matching by hand](pinned-matches.md).
 2. **An ID from your server's metadata:** TMDB, TheTVDB or IMDb. Jellyfin's AniDB plugin adds AniDB IDs.
 3. **Anime sites' IDs** (AniList, MyAnimeList, Kitsu, SIMKL), from Emby's, Jellyfin's and Silo's anime plugins or from anime trackers. These are looked up in [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) and [animeApi](https://github.com/nattadasu/animeApi).
 4. **The title and year**, searched on MetaDB. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year.
@@ -47,7 +47,7 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 ## When it gets it wrong
 
 * **Fix the match on your media server** ("Fix Match" in Plex, "Identify" in Jellyfin and Emby). That gives Watchlink the right IDs for every future play.
-* Or **pin a match** in Watchlink: see [Pinned matches](pinned-matches.md).
+* Or **match it by hand** in Watchlink: see [Matching by hand](pinned-matches.md).
 
 {% hint style="info" %}
 Air dates are trusted. A wrong date on your server or on TMDB can land a play on the wrong episode.

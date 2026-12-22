@@ -16,7 +16,7 @@ Watchlink is one Docker container that runs in your homelab, next to your media 
 * **Keeps syncing** new plays every few minutes after that.
 * **Several people:** one profile per person, each to their own MetaDB account.
 * **Its own matching:** no agent or plugin to install on your media server. Anime and any episode numbering land on the right TMDB episode.
-* **Web UI** on port 8091: dashboard, your synced anime, TV shows and movies, the history of every play and why, pinned matches, logs and settings.
+* **Web UI** on port 8091: dashboard, your synced anime, TV shows and movies, the history of every play and why, matching by hand, logs and settings.
 * **Dry run** to see what would be sent before anything is.
 
 {% hint style="success" %}

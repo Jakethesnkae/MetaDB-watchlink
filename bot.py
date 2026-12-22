@@ -126,6 +126,7 @@ def load_events():
 # or TMDB may have added what was missing), and when a match is pinned.
 FAILED = ("not_counted", "skipped")
 RETRY = {}  # source id -> {play_id: the play}
+MATCHED = {"at": ""}  # when a match was last made by hand: its plays are tried again at once
 RETRY_SINCE = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # sources not retried after this are due
 
 
@@ -202,12 +203,13 @@ def iso(t):
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# Matches pinned by hand in the web UI: a title as the media server names it -> a MetaDB id, used before anything else.
+# Matches made by hand in the web UI, used before anything else: a title as the media server names it -> a MetaDB id; or,
+# with a "label" (Ninjago S15E29), that one episode -> a "season" and "episode" of it as TMDB numbers them.
 MATCH_ID_RE = re.compile(r"^([mt]\d{1,15}|\d{1,9}|(tvdb|anidb)-\d{1,9}|imdb-tt\d{1,10})$")
 
 
 def plain(name):
-    return re.sub(r"[^0-9a-z]+", "", str(name or "").casefold())
+    return re.sub(r"[\W_]+", "", str(name or "").casefold())
 
 
 def load_matches():
@@ -218,10 +220,12 @@ def load_matches():
         return []
 
 
-def pinned(play):
-    """The MetaDB id pinned for this play's title, or None."""
+def pinned(play, matches=None):
+    """The match made for this episode, else for its title, or None."""
     key = plain(play.get("name"))
-    return next((m["id"] for m in load_matches() if m["media"] == play["media"] and plain(m["name"]) == key), None) if key else None
+    mine = [m for m in (load_matches() if matches is None else matches) if m["media"] == play["media"]]
+    return next((m for m in mine if m.get("label") and m["label"] == play.get("label")),
+                next((m for m in mine if key and not m.get("label") and plain(m["name"]) == key), None))
 
 
 # Anime sites' ids as Emby's, Jellyfin's and Silo's anime plugins name them -> as the Watchlink server does.
@@ -417,7 +421,10 @@ def send(watchlink, key, play, dry_run):
     """("logged" | "not_counted" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
     answer or None)."""
     kind = play.get("kind", "watched")
-    ref = pinned(play) or metadb_ref(play["ids"])
+    match = pinned(play)
+    if match and match.get("label"):  # this very episode, as TMDB numbers it: nothing left to work out
+        play = {**play, "season": match["season"], "episode": match["episode"], "numbering": "tmdb", "ids": {}, "aired": None, "span": 0}
+    ref = match["id"] if match else metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
         log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
         return "skipped", "the media server has neither an id nor a title for it", None, None
@@ -574,6 +581,10 @@ def sync_profile(cfg, prof, state, dry_run):
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
             again = []
+            matched = not dry_run and not first and MATCHED["at"] and st.get("matched", "") <= MATCHED["at"]
+            if matched and not due:
+                matches = load_matches()
+                again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values() if pinned(p, matches)]
             if due and not first:
                 again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values()]
                 failed = failed_before(sid) if "retried" not in st else None
@@ -633,6 +644,8 @@ def sync_profile(cfg, prof, state, dry_run):
                 st["ticks"] = True
             if due:
                 st["retried"] = began
+            if matched:
+                st["matched"] = began
             if not dry_run:
                 state[sid] = st
                 save_state(state)
