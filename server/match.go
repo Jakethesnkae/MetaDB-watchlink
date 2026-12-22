@@ -186,7 +186,8 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 
 // tmdbEpisode: TMDB's (season, episode) for a play. Numbered by a TheTVDB order: that order first, then the air date.
 // Otherwise the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless
-// the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date only. ok false: not placed.
+// the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date. Last, the episode's title,
+// if only one has it (TheTVDB and TMDB can disagree on both the season and the date). ok false: not placed.
 func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, ok bool, err error) {
 	byDate := func() (int, int, bool, error) {
 		if aired == "" {
@@ -207,19 +208,55 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 		p, ok := m[[2]int{season, episode}]
 		return p[0], p[1], ok, nil
 	}
+	byTitle := func() (int, int, bool, error) {
+		if name := plainFold(epTitle); name == "" || genericTitle.MatchString(name) {
+			return 0, 0, false, nil
+		}
+		eps, err := episodes(t, key)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		s, e, ok := matchTitle(eps, epTitle)
+		return s, e, ok, nil
+	}
+	steps := []func() (int, int, bool, error){byDate, func() (int, int, bool, error) { return byOrder("tvdb-default") }, byTitle}
 	switch {
 	case numbering == "anidb":
-		return byDate()
+		steps = []func() (int, int, bool, error){byDate, byTitle}
 	case strings.HasPrefix(numbering, "tvdb"):
-		if s, e, ok, err := byOrder(numbering); ok || err != nil {
+		steps = []func() (int, int, bool, error){func() (int, int, bool, error) { return byOrder(numbering) }, byDate, byTitle}
+	case numbering == "tmdb":
+		steps = []func() (int, int, bool, error){byDate}
+		if n, _, _ := facts("tv", t, season, episode, 0); n == 0 && season > 0 { // TMDB doesn't have that number after all
+			steps = append(steps, byTitle)
+		}
+	}
+	for _, step := range steps {
+		if s, e, ok, err := step(); ok || err != nil {
 			return s, e, ok, err
 		}
-		return byDate()
 	}
-	if s, e, ok, err := byDate(); ok || err != nil || numbering == "tmdb" {
-		return s, e, ok, err
+	return 0, 0, false, nil
+}
+
+// genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12".
+var genericTitle = regexp.MustCompile(`^(episode|ep|part|chapter)?\d*$`)
+
+// matchTitle: TMDB's (season, episode) for the only episode with that title; a special only if no regular one has it.
+func matchTitle(eps []Episode, name string) (s, e int, ok bool) {
+	plain := plainFold(name)
+	for _, specials := range []bool{false, true} {
+		var found []Episode
+		for _, ep := range eps {
+			if (ep.Season == 0) == specials && plainFold(ep.Name) == plain {
+				found = append(found, ep)
+			}
+		}
+		if len(found) > 0 {
+			return found[0].Season, found[0].Episode, len(found) == 1
+		}
 	}
-	return byOrder("tvdb-default")
+	return 0, 0, false
 }
 
 // Finding a title with no ids: MetaDB's own search, proven by air dates. Plex, Emby, Jellyfin and Silo usually know

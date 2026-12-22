@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +167,39 @@ func TestTmdbEpisodeOrder(t *testing.T) {
 	eq(t, te(3, 1, "", "tmdb")[2], false, "numbered by TMDB: kept as sent")
 	eq(t, te(2, 7, "2012-05-13", "tvdb-default"), [3]any{2, 7, true}, "not in the order: the air date")
 	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
+}
+
+func TestTmdbEpisodeByTitle(t *testing.T) { // Ninjago: TheTVDB's season 15 is TMDB's 16, dated differently
+	var show Title
+	json.Unmarshal([]byte(`{"id": "t777003", "tmdb_id": 777003, "number_of_episodes": 50, "seasons": [{"season_number": 14, "episode_count": 4},
+		{"season_number": 15, "episode_count": 16}, {"season_number": 16, "episode_count": 30}]}`), &show)
+	orders.put(orderKey{777003, "tvdb-default"}, map[[2]int][2]int{})
+	seasonsCache.put(777003, []Episode{{"2021-04-04", 15, 1, "A Big Splash"}, {"2022-05-20", 16, 5, "Quittin' Time"}, {"2022-10-01", 16, 18, "The Coming of the King"},
+		{"2022-10-01", 16, 19, "Recap"}, {"2022-10-01", 16, 20, "Recap"}, {"2022-10-01", 16, 21, "Episode 21"}, {"2022-01-01", 0, 1, "Quittin Time"}, {"2022-01-01", 0, 2, "Bloopers"}})
+	for _, c := range []struct {
+		season, episode         int
+		aired, title, numbering string
+		want                    [3]any
+	}{
+		{15, 18, "2022-09-17", "The Coming of the King", "tvdb-default", [3]any{16, 18, true}},
+		{15, 18, "", "the coming of the king!", "", [3]any{16, 18, true}},
+		{15, 5, "", "Quittin\u2019 Time", "tvdb-default", [3]any{16, 5, true}}, // the regular one, not the special
+		{15, 29, "", "Bloopers", "tvdb-default", [3]any{0, 2, true}},
+		{15, 18, "", "The Coming of the King", "tmdb", [3]any{16, 18, true}}, // TMDB's season 15 has 16
+		{15, 3, "", "The Coming of the King", "tmdb", [3]any{0, 0, false}},   // TMDB has S15E03: kept as sent
+		{15, 19, "", "Recap", "tvdb-default", [3]any{0, 0, false}},           // two of them
+		{15, 21, "", "Episode 21", "tvdb-default", [3]any{0, 0, false}},      // says nothing
+		{15, 22, "", "", "tvdb-default", [3]any{0, 0, false}},
+	} {
+		s, e, ok, err := tmdbEpisode(&show, "k", c.season, c.episode, c.aired, c.title, c.numbering)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			s, e = 0, 0
+		}
+		eq(t, [3]any{s, e, ok}, c.want, fmt.Sprintf("S%02dE%02d %q %q", c.season, c.episode, c.title, c.numbering))
+	}
 }
 
 func TestTargetEpisode(t *testing.T) { // the README examples of github.com/anibridge/anibridge-mappings

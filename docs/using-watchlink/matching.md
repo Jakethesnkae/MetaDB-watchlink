@@ -21,18 +21,20 @@ Anything that can't be proven is **skipped** and named in History, never guessed
 
 ## Which episode
 
-MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, or anime-style seasons that each start from 1. Two things find the TMDB episode:
+MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, or anime-style seasons that each start from 1. Three things find the TMDB episode:
 
 * **TheTVDB's numbering**, translated through MetaDB's episode orders, which pair every TheTVDB episode with its TMDB one. Plex says which order each show uses. For Jellyfin, Emby and Silo, set [`numbering`](../configuration/media-servers.md#numbering-jellyfin-emby-silo).
-* **The air date**, which is the same in every database: the TMDB episode that aired that day.
+* **The air date**, usually the same in every database: the TMDB episode that aired that day.
+* **The episode's title**, when neither of those finds it: the one TMDB episode with the same title.
 
-**Anime fallback:** for anime only, when neither places an episode, AniBridge's hand-checked episode mappings are tried. They're downloaded when Watchlink starts and once a day.
+**Anime fallback:** for anime only, when none of them places an episode, AniBridge's hand-checked episode mappings are tried. They're downloaded when Watchlink starts and once a day.
 
 ## Common cases
 
 | Case | What happens |
 | --- | --- |
 | TheTVDB splits a season TMDB keeps whole | MetaDB's TheTVDB order translates it |
+| TheTVDB and TMDB number a season differently and date it differently (Ninjago's season 15) | The episode's title finds it |
 | Absolute numbering | MetaDB's absolute order translates it |
 | Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds the TMDB episode; without one, AniBridge's mappings |
 | Aired past midnight in Japan (dates a day apart) | A day either side counts, if nothing aired that exact day |
