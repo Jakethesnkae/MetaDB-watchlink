@@ -12,6 +12,8 @@ Keeps your [MetaDB](https://metadb.net) watch history in step with your media se
 - **Dry run** to see what would be sent before anything is
 - **Docker**, set up with one config file
 
+**The manual** is in [`docs/`](docs/README.md): installation, setup, every setting, the web UI, matching and troubleshooting. It's laid out for GitBook (`.gitbook.yaml`).
+
 ## How it works
 
 ```
@@ -99,7 +101,7 @@ The container runs as user `1000:1000`. If `./config` belongs to someone else, s
 2. Set a **Web UI password** and **Apply**.
 3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, fill in your MetaDB API key and your media servers, and **Save**. Syncing starts straight away, no restart needed.
 
-Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead; the bot picks it up within a few seconds.
+Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead: before the first sync the bot picks it up within a few seconds; after that, restart the container (changes saved in the web UI apply straight away).
 
 ### Web UI
 

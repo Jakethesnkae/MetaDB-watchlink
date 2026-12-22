@@ -1,0 +1,56 @@
+---
+description: The dashboard, your library, history, logs and settings.
+---
+
+# The web UI
+
+Open `http://<the machine running Watchlink>:8091`. It works on a phone too.
+
+![The dashboard](../screenshot-dashboard.png)
+
+## Signing in
+
+With a password set (`ui_password`, or `WATCHLINK_UI_PASSWORD` on the container), the web UI opens on a login page. Signing in keeps you in for 30 days on that browser. **Sign out** is at the bottom of the sidebar.
+
+* Changing the password signs everyone out.
+* A wrong password waits a second before answering, so guessing is slow.
+* Without a password, the web UI is read-only: you can look, but not sync or change settings.
+
+{% hint style="warning" %}
+The web UI is plain HTTP. Keep it on your home network, or put it behind your reverse proxy with HTTPS. If that proxy caches pages (Cloudflare's "Cache Everything", for example), turn caching off for Watchlink, or the pages won't update.
+{% endhint %}
+
+## Pages
+
+| Page | What it's for |
+| --- | --- |
+| **Dashboard** | Totals, each source's status (how far it's got, errors, when it last checked), the latest plays, and the **Sync now** and **Preview** buttons |
+| **Anime, TV shows, Movies** | Everything synced, as posters, with episodes watched and when you last watched |
+| **History** | Every play: logged, not counted, skipped, rated or added to the watchlist, and why. Filter and search it |
+| **Matches** | Pin a title Watchlink skips or gets wrong to the right MetaDB title. See [Pinned matches](pinned-matches.md) |
+| **Logs** | Watchlink's last 1,000 log lines |
+| **Settings** | Edit `config.toml`. It's checked before it's saved |
+| **About** | What Watchlink does and how it matches |
+
+![The Anime page](../screenshot-anime.png)
+
+## Sync now and Preview
+
+* **Sync now** runs a sync straight away instead of waiting for the next check.
+* **Preview** is a dry run: it lists what would be sent, under History, and sends nothing.
+
+## What History's results mean
+
+| Result | Meaning |
+| --- | --- |
+| Logged | Saved on MetaDB |
+| Rated | A rating saved on MetaDB |
+| Watchlist | Added to your MetaDB watchlist |
+| Kept | MetaDB already had it: a newer rating, or the title is already being watched |
+| Not counted | Found the title, but not an episode TMDB counts: a special, or an episode TMDB doesn't list yet |
+| Skipped | Couldn't be matched for sure. The reason is shown; **Pin a match** fixes it |
+| Preview | What a dry run would have sent |
+
+## The Anime page
+
+Anime shows and movies are those TMDB lists as animation from Japan (by genre, language and country). TV shows and Movies hold the rest. The pages fill as plays are logged. To fill them with what was synced before, delete `state.json` in your config folder, and Watchlink imports again. Plays already on MetaDB don't change.

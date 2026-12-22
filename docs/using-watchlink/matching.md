@@ -1,0 +1,54 @@
+---
+description: How Watchlink finds the right MetaDB title and TMDB episode.
+---
+
+# Matching
+
+Watchlink does its own matching, using only what your media server knows out of the box. There's no agent, plugin or extra install on your server.
+
+Each play needs two answers: **which title** on MetaDB, and **which episode** as TMDB numbers it.
+
+## Which title
+
+In order:
+
+1. **A pinned match**, if you made one. See [Pinned matches](pinned-matches.md).
+2. **An ID from your server's metadata:** TMDB, TheTVDB or IMDb. Jellyfin's AniDB plugin adds AniDB IDs.
+3. **Anime sites' IDs** (AniList, MyAnimeList, Kitsu, SIMKL), from Emby's, Jellyfin's and Silo's anime plugins or from anime trackers. These are looked up in [AniBridge's mappings](https://github.com/anibridge/anibridge-mappings) and [animeApi](https://github.com/nattadasu/animeApi).
+4. **The title and year**, searched on MetaDB. A show is only taken if it aired an episode on the day yours did, so a remake or another show with the same name isn't picked. A movie is only taken if exactly one has that title and year.
+
+Anything that can't be proven is **skipped** and named in History, never guessed.
+
+## Which episode
+
+MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheTVDB's seasons (Sonarr's file names), absolute numbers, or anime-style seasons that each start from 1. Two things find the TMDB episode:
+
+* **TheTVDB's numbering**, translated through MetaDB's episode orders, which pair every TheTVDB episode with its TMDB one. Plex says which order each show uses. For Jellyfin, Emby and Silo, set [`numbering`](../configuration/media-servers.md#numbering-jellyfin-emby-silo).
+* **The air date**, which is the same in every database: the TMDB episode that aired that day.
+
+**Anime fallback:** for anime only, when neither places an episode, AniBridge's hand-checked episode mappings are tried. They're downloaded when Watchlink starts and once a day.
+
+## Common cases
+
+| Case | What happens |
+| --- | --- |
+| TheTVDB splits a season TMDB keeps whole | MetaDB's TheTVDB order translates it |
+| Absolute numbering | MetaDB's absolute order translates it |
+| Anime season numbered from 1 again ("Season 2", episode 3) | Its air date finds the TMDB episode; without one, AniBridge's mappings |
+| Aired past midnight in Japan (dates a day apart) | A day either side counts, if nothing aired that exact day |
+| A double premiere, or a whole season released at once | The same episode title wins, then the same numbers |
+| One file with two episodes (S01E05-E06) | Both count (Jellyfin, Emby, Silo) |
+| A special that TMDB lists as a regular episode, or the reverse | TMDB decides: its regular episodes count, its specials don't |
+| An episode TMDB doesn't list yet (a new season) | Not counted, rather than marking the show finished |
+| A title with a suffix ("The Office (US)") | Searched without it |
+| Deleted from your server | Found by title if it can be proven, else skipped |
+| Watched again, or sent twice | Changes nothing |
+
+## When it gets it wrong
+
+* **Fix the match on your media server** ("Fix Match" in Plex, "Identify" in Jellyfin and Emby). That gives Watchlink the right IDs for every future play.
+* Or **pin a match** in Watchlink: see [Pinned matches](pinned-matches.md).
+
+{% hint style="info" %}
+Air dates are trusted. A wrong date on your server or on TMDB can land a play on the wrong episode.
+{% endhint %}
