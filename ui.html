@@ -264,7 +264,7 @@ function ago(iso) {
 const day = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 async function api(path, opts) {
   const res = await fetch(path, opts);
-  if (res.status === 401) { location.href = "/"; throw new Error("Signed out"); }  // the login page
+  if (res.status === 401) { location.replace("/login"); throw new Error("Signed out"); }
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
@@ -420,7 +420,7 @@ show();
 setInterval(() => { if (page !== "settings" && page !== "matches") refresh(); }, 5000);
 $("signout").addEventListener("click", async () => {
   await fetch("/api/logout", { method: "POST" });
-  location.href = "/";
+  location.replace("/login");
 });
 </script>
 </body>

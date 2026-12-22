@@ -95,10 +95,9 @@ class UI(unittest.TestCase):
             except urllib.error.HTTPError as e:
                 return e.code, e.read(), e.headers.get("Set-Cookie")
 
-        code, page, _ = go("/")
-        self.assertEqual(code, 200)
-        self.assertIn(b"Sign in", page, "signed out: the login page")
-        self.assertNotIn(b"Dashboard", page)
+        self.assertEqual(go("/")[1], go("/", cookie="x=1")[1], "the page is the same signed in or out: a cached copy is never wrong")
+        self.assertEqual(go("/api/status")[0], 401, "signed out, the data isn't given (the page then goes to /login)")
+        self.assertIn(b"Sign in", go("/login")[1])
         code, _, set_cookie = go("/api/login", {"password": "wrong"})
         self.assertEqual((code, set_cookie), (401, None))
         code, _, set_cookie = go("/api/login", {"password": "hunter2"})
@@ -107,7 +106,6 @@ class UI(unittest.TestCase):
         self.assertIn("SameSite=Strict", set_cookie)
         cookie = set_cookie.split(";")[0]
         self.assertNotIn("hunter2", cookie, "the cookie never holds the password")
-        self.assertIn(b"Dashboard", go("/", cookie=cookie)[1], "signed in: the app")
         self.assertEqual(go("/api/status", cookie=cookie)[0], 200)
         self.assertEqual(go("/api/preview", {}, cookie=cookie)[0], 202)
 

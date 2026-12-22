@@ -53,7 +53,7 @@ document.getElementById("form").addEventListener("submit", async (ev) => {
   go.disabled = true; err.textContent = "";
   try {
     const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw.value }) });
-    if (res.ok) return location.reload();
+    if (res.ok) return location.replace("/");
     err.textContent = (await res.json().catch(() => ({}))).error || `Error ${res.status}`;
     pw.select();
   } catch (_) {

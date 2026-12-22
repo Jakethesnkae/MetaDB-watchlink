@@ -131,8 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def allowed(self, changes):
-        """True if the request may go ahead; otherwise answers it (the login page, for the page itself). Changes
-        need a password to be set."""
+        """True if the request may go ahead; otherwise answers it. Changes need a password to be set."""
         pw = password()
         if not pw:
             if not changes:
@@ -141,10 +140,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if self.signed_in(pw):
             return True
-        if urlparse(self.path).path == "/":
-            self.answer(200, LOGIN, "text/html; charset=utf-8")
-        else:
-            self.answer(401, {"error": "Sign in first."})
+        self.answer(401, {"error": "Sign in first."})
         return False
 
     def login(self):
@@ -163,10 +159,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        # The pages are the same for everyone, each at its own address, so a cached copy is never the wrong one: the
+        # app holds no data (it asks the API, which checks the cookie) and goes to /login when the API says so.
+        if u.path in ("/", "/login"):
+            return self.answer(200, PAGE if u.path == "/" else LOGIN, "text/html; charset=utf-8")
         if not self.allowed(changes=u.path == "/api/config"):
             return
-        if u.path == "/":
-            return self.answer(200, PAGE, "text/html; charset=utf-8")
         if u.path == "/api/status":
             return self.answer(200, status())
         if u.path == "/api/events":
