@@ -85,3 +85,4 @@ The web UI never shows keys, tokens or passwords: not on the dashboard, not in H
 | `events.json` | The last 2,000 plays for History |
 | `library.json` | What's been synced, for the Anime, TV shows and Movies pages |
 | `matches.json` | Your pinned matches |
+| `retry.json` | Plays that couldn't be placed, tried again by themselves |

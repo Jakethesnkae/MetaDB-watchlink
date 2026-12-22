@@ -204,7 +204,7 @@
     <section data-page="matches" hidden>
       <div class="panel">
         <h2>Pinned matches <small>used before anything else</small></h2>
-        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span>, <span class="mono">anidb-…</span> or <span class="mono">imdb-tt…</span>. A pin applies to plays from then on; to redo past ones, delete the bot's <span class="mono">state.json</span> and it imports again (plays already logged don't change).</p>
+        <p class="muted" style="margin-top:0">When a title is skipped or lands on the wrong show, pin it here: the title exactly as your media server names it, and its MetaDB id (<span class="mono">t87</span>, <span class="mono">m1042</span>), TMDB id, <span class="mono">tvdb-…</span>, <span class="mono">anidb-…</span> or <span class="mono">imdb-tt…</span>. Plays of that title that were skipped or not counted are tried again straight away.</p>
         <div class="form" id="matchform">
           <label>Title on your server<input id="m-name" type="text" required size="28"></label>
           <label>Kind<select id="m-media"><option value="tv">Show</option><option value="movie">Movie</option></select></label>

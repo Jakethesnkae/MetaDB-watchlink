@@ -3,7 +3,7 @@
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -229,6 +229,57 @@ class Sending(unittest.TestCase):
         with mock.patch.dict(bot.FETCH, {"tmdb": lambda src, since, undated: [dict(i) for i in items]}), mock.patch.object(bot, "send", send):
             bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
         return sent
+
+    def test_unplaced_plays_are_retried(self):
+        d = tempfile.mkdtemp()
+        old, wrong = T("2024-07-19T22:41"), "TMDB doesn't list that episode"
+        play = lambda n, at: {"media": "tv", "ids": {"tvdb": "1"}, "name": "Ninjago", "label": f"Ninjago S15E{n}", "at": at, "season": 15, "episode": n}  # noqa: E731
+        history = [play(16, old), play(17, old), play(18, old), play(19, T("2025-03-01"))]
+        placed, sent, asked = {19}, [], []
+
+        def fetch(src, since, undated):
+            asked.append(since)
+            return [dict(p) for p in history if p["at"] > since]
+
+        def send(url, key, p, dry_run):
+            sent.append(p["episode"])
+            return ("logged", "", "t1", {}) if p["episode"] in placed else ("not_counted", wrong, "t1", {})
+        prof = {"name": "me", "import": "none", "metadb_api_key": "mdb_x", "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+        sid = "me:plex:http://plex"
+
+        def sync(state, dry_run=False):
+            sent.clear(), asked.clear()
+            bot.sync_profile({"watchlink_url": "http://w"}, prof, state, dry_run)
+            return list(sent)
+        event = lambda n, result: {"source": sid, "label": f"Ninjago S15E{n}", "watched": bot.iso(old), "result": result}  # noqa: E731
+        later = lambda **k: bot.iso(datetime.now(timezone.utc) + timedelta(**k))  # noqa: E731
+        with mock.patch.dict(bot.FETCH, {"plex": fetch}), mock.patch.object(bot, "send", send), mock.patch.object(bot, "log"), \
+                mock.patch.object(bot, "RETRY_FILE", f"{d}/retry.json"), mock.patch.dict(bot.RETRY, clear=True), \
+                mock.patch.dict(bot.RETRY_SINCE, {"at": later(hours=-1)}):
+            # An install from before retries existed: its History says 17 and 18 failed. The update can place 17.
+            bot.EVENTS[:] = [event(16, "logged"), event(17, "not_counted"), event(18, "not_counted")]
+            state = {sid: {"cursor": "2025-01-01T00:00:00Z", "undated": False, "ticks": True}}
+            placed.add(17)
+            self.assertEqual(sync(state, dry_run=True), [19], "a preview retries nothing")
+            self.assertEqual(sync(state), [19, 17, 18], "the new one, then what failed; not 16, which was logged")
+            self.assertEqual([(e["label"][-2:], e["result"]) for e in bot.EVENTS if e["label"][-2:] in ("17", "18")], [("18", "not_counted"), ("17", "logged")],
+                             "17's old failure is gone from History, and 18's isn't repeated")
+            self.assertEqual(state[sid]["cursor"], "2025-03-01T00:00:00Z", "an old play doesn't move it back")
+            self.assertEqual(sync(state), [], "not at every check")
+
+            bot.RETRY.clear()
+            bot.load_retry()  # a restart: the file, and a new start time
+            bot.RETRY_SINCE["at"] = later(seconds=5)
+            self.assertEqual(sync(state), [18])
+            self.assertEqual(len(asked), 1, "the history isn't read again for it")
+            bot.RETRY_SINCE["at"] = later(hours=-1)
+            self.assertEqual(sync(state), [])
+            state[sid]["retried"] = later(days=-1, minutes=-1)
+            placed.add(18)
+            self.assertEqual(sync(state), [18], "a day later")
+            self.assertEqual(bot.RETRY[sid], {})
+            state[sid]["retried"] = later(days=-2)
+            self.assertEqual(sync(state), [], "placed: done with")
 
     def test_once_and_on_change(self):
         items = [sources.listed("movie", {"tmdb": "1"}, "A", None, None, key="movie:1"),

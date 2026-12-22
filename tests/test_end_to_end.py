@@ -237,8 +237,8 @@ class EndToEnd(unittest.TestCase):
             p.start()
         cls.watchlink = bot.matcher({"metadb_url": cls.fakes})  # started as in the container, with both mapping files loaded
         cls.tmp = tempfile.mkdtemp()
-        cls.patches += [mock.patch.object(bot, name, os.path.join(cls.tmp, f"{name.lower()}.json")) for name in ("STATE", "EVENTS_FILE", "LIBRARY_FILE")]
-        for p in cls.patches[-3:]:
+        cls.patches += [mock.patch.object(bot, name, os.path.join(cls.tmp, f"{name.lower()}.json")) for name in ("STATE", "EVENTS_FILE", "LIBRARY_FILE", "RETRY_FILE")]
+        for p in cls.patches[-4:]:
             p.start()
 
     @classmethod
@@ -291,6 +291,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(LOGGED["m1042"], {1: "2025-01-03"}, "dated plays go first, so later copies change nothing")
         with open(bot.STATE) as f:
             saved = json.load(f)
+        self.assertTrue(saved[f"jake:plex:{self.fakes}"].pop("retried"))
         self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}, "ticks": True}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.

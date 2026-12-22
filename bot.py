@@ -32,6 +32,7 @@ STATE = os.environ.get("WATCHLINK_STATE", os.path.join(os.path.dirname(CONFIG), 
 EVENTS_FILE = os.path.join(os.path.dirname(STATE), "events.json")
 MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
 LIBRARY_FILE = os.path.join(os.path.dirname(STATE), "library.json")
+RETRY_FILE = os.path.join(os.path.dirname(STATE), "retry.json")
 VERSION = sources.VERSION
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
@@ -119,6 +120,60 @@ def load_events():
             EVENTS[:] = json.load(f)[-MAX_EVENTS:]
     except (FileNotFoundError, ValueError):
         pass
+
+
+# Plays that couldn't be placed, tried again by themselves: after a restart (so after every update), once a day (MetaDB
+# or TMDB may have added what was missing), and when a match is pinned.
+FAILED = ("not_counted", "skipped")
+RETRY = {}  # source id -> {play_id: the play}
+RETRY_SINCE = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # sources not retried after this are due
+
+
+def play_id(play):
+    return play.get("key") or f"{play.get('kind', 'watched')}|{play['label']}|{iso(play['at']) if play['at'] else ''}"
+
+
+def save_retry():
+    tmp = RETRY_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(RETRY, f)
+    os.replace(tmp, RETRY_FILE)
+
+
+def load_retry():
+    try:
+        with open(RETRY_FILE) as f:
+            RETRY.update(json.load(f))
+    except (FileNotFoundError, ValueError):
+        pass
+
+
+def note_outcome(sid, play, result):
+    """Keeps a play that couldn't be placed for later, or drops it once it is."""
+    waiting, pid = RETRY.setdefault(sid, {}), play_id(play)
+    if result in FAILED:
+        kept = {**play, "at": iso(play["at"]) if play["at"] else None}
+        if waiting.get(pid) == kept:
+            return
+        waiting[pid] = kept
+        while len(waiting) > MAX_EVENTS:
+            del waiting[next(iter(waiting))]
+    elif waiting.pop(pid, None) is None:
+        return
+    save_retry()
+
+
+def failed_before(sid):
+    """{(label, date)} of the plays History says couldn't be placed: how installs from before RETRY find theirs."""
+    with LOCK:
+        return {(e["label"], e["watched"]) for e in EVENTS if e["source"] == sid and e["result"] in FAILED}
+
+
+def forget_failure(sid, play):
+    """Takes a play's old "Not counted" or "Skipped" out of History, now that it's logged."""
+    was = (play["label"], iso(play["at"]) if play["at"] else None)
+    with LOCK:
+        EVENTS[:] = [e for e in EVENTS if not (e["source"] == sid and e["result"] in FAILED and (e["label"], e["watched"]) == was)]
 
 
 class Refused(Exception):
@@ -504,7 +559,7 @@ def sync_profile(cfg, prof, state, dry_run):
     for src in prof["sources"]:
         sid = source_id(prof, src)
         st = state.get(sid)
-        first = st is None
+        first, began, plain_src = st is None, iso(datetime.now(timezone.utc)), src
         imp = str(prof.get("import", "all"))  # where the import starts
         start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
         if first:
@@ -514,9 +569,20 @@ def sync_profile(cfg, prof, state, dry_run):
             if not first:
                 log(f"{sid}: also looking for older items marked as watched by hand (once; it can take a few minutes)")
         st = dict(st, sent=dict(st.get("sent") or {}))  # a copy: a dry run must not move where the real sync is up to
+        due = not dry_run and st.get("retried", "") <= max(RETRY_SINCE["at"], iso(datetime.now(timezone.utc) - timedelta(days=1)))
         log(f"{sid}: reading history" + (" (the first import can take a few minutes)" if first and st["undated"] else f" since {st['cursor']}"))
         try:
             plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
+            again = []
+            if due and not first:
+                again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values()]
+                failed = failed_before(sid) if "retried" not in st else None
+                if failed:
+                    log(f"{sid}: looking up {len(failed)} item(s) that couldn't be placed before, to try them again (once)")
+                    dates = [w for _, w in failed if w]
+                    oldest = parse_time(min(dates)) - timedelta(seconds=1) if dates else parse_time(st["cursor"])
+                    again = [p for p in FETCH[src["type"]](plain_src, oldest, len(dates) < len(failed))
+                             if (p["label"], iso(p["at"]) if p["at"] else None) in failed]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             log(f"{sid}: can't read the history: {e}")
             source_status(sid, error=f"can't read the history: {e}", checked=iso(datetime.now(timezone.utc)))
@@ -530,10 +596,20 @@ def sync_profile(cfg, prof, state, dry_run):
             st["sent"].update({p["key"]: p["value"] for p in keyed})
         if plays:
             log(f"{sid}: {len(plays)} new item(s)")
+        new = {play_id(p) for p in plays}
+        again = [p for p in again if play_id(p) not in new]
+        if again:
+            log(f"{sid}: trying {len(again)} item(s) again that couldn't be placed before")
         error = None
         try:
-            for play in plays:
+            for i, play in enumerate(plays + again):  # new ones first: a retry never holds them up
                 result, detail, metadb_id, answer = send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run)
+                if not dry_run:
+                    note_outcome(sid, play, result)
+                if i >= len(plays):
+                    if result in FAILED:  # still: it's in History already
+                        continue
+                    forget_failure(sid, play)
                 record(sid, play, result, detail, metadb_id)
                 remember(play, metadb_id, answer)
                 if play["at"]:
@@ -555,6 +631,8 @@ def sync_profile(cfg, prof, state, dry_run):
             st["undated"] = False
             if src["type"] == "plex":
                 st["ticks"] = True
+            if due:
+                st["retried"] = began
             if not dry_run:
                 state[sid] = st
                 save_state(state)
@@ -660,6 +738,7 @@ def main(argv):
     state = load_state()
     load_events()
     load_library()
+    load_retry()
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
     sys.modules.setdefault("bot", sys.modules[__name__])  # ui.py's `import bot` must be this module, not a second copy

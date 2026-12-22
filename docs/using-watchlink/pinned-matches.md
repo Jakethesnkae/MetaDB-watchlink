@@ -37,12 +37,12 @@ Open the show or movie on metadb.net and copy its ID from the address: `t87` for
 {% step %}
 ### Press Pin
 
-Every play of that title from now on goes to the MetaDB title you chose.
+Every play of that title goes to the MetaDB title you chose. Plays of it that were skipped or not counted are tried again straight away.
 {% endstep %}
 {% endstepper %}
 
 {% hint style="info" %}
-A pin only affects plays from now on. To redo plays already skipped, delete `state.json` in your config folder and Watchlink imports again. Plays already on MetaDB aren't doubled.
+A pin doesn't move plays already logged on a wrong title. Remove those on MetaDB.
 {% endhint %}
 
 ## Pin or fix on the server?

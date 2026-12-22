@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -134,8 +135,10 @@ class UI(unittest.TestCase):
         self.start("pw")
         bad = self.call("/api/matches", {"matches": [{"name": "Frieren", "media": "tv", "id": "frieren"}]}, password="pw")
         self.assertEqual(bad[0], 400)
+        before = bot.iso(datetime.now(timezone.utc))
         ok = self.call("/api/matches", {"matches": [{"name": "Sousou no Frieren", "media": "tv", "id": "t209867"}]}, password="pw")
         self.assertEqual(ok[0], 200)
+        self.assertTrue(bot.WAKE.is_set() and bot.RETRY_SINCE["at"] >= before, "what it may fix is tried again straight away")
         play = {"media": "tv", "ids": {}, "name": "Sousou no Frieren!", "season": 1, "episode": 1, "at": None, "label": "Frieren S01E01"}
         with mock.patch.object(bot, "log"):
             self.assertEqual(bot.send("https://w", "mdb_x", play, dry_run=True), ("preview", "would be sent, matched by id t209867", None, None))

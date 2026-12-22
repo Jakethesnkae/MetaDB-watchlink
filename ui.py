@@ -76,6 +76,8 @@ def save_matches(matches):
     with open(tmp, "w") as f:
         json.dump(clean, f, indent=2)
     os.replace(tmp, bot.MATCHES_FILE)
+    bot.RETRY_SINCE["at"] = bot.iso(bot.datetime.now(bot.timezone.utc))  # what this may fix is tried again now
+    bot.WAKE.set()
     return None
 
 
