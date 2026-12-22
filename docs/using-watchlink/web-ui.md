@@ -47,7 +47,7 @@ The web UI is plain HTTP. Keep it on your home network, or put it behind your re
 | Rated | A rating saved on MetaDB |
 | Watchlist | Added to your MetaDB watchlist |
 | Kept | MetaDB already had it: a newer rating, or the title is already being watched |
-| Not counted | Found the title, but not an episode TMDB counts: a special, or an episode TMDB doesn't list yet |
+| Not counted | Found the title, but not an episode TMDB counts: a special, an episode only TheTVDB has, or one TMDB doesn't list yet |
 | Skipped | Couldn't be matched for sure. The reason is shown; **Pin a match** fixes it |
 | Preview | What a dry run would have sent |
 

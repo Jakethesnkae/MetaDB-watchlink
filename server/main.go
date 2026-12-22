@@ -330,6 +330,14 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 			season, episode = ps, pe
 		} else if p.numbering == "anidb" && unplaced == "" {
 			unplaced = "it's numbered by AniDB (every season from 1) and nothing placed it on TMDB: no air date, no mapping"
+		} else if unplaced == "" {
+			extra, err := onlyOnTvdb(t, key, season, episode, p.numbering)
+			if err != nil {
+				return nil, err
+			}
+			if extra {
+				unplaced = "TheTVDB has this episode but TMDB doesn't, so it isn't counted"
+			}
 		}
 	}
 	out := about(t)

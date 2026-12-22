@@ -39,6 +39,7 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 | A double premiere, or a whole season released at once | The same episode title wins, then the same numbers |
 | One file with two episodes (S01E05-E06) | Both count (Jellyfin, Emby, Silo) |
 | A special that TMDB lists as a regular episode, or the reverse | TMDB decides: its regular episodes count, its specials don't |
+| An episode TheTVDB has but TMDB doesn't | Not counted; the episodes after it still land on the right TMDB ones |
 | An episode TMDB doesn't list yet (a new season) | Not counted, rather than marking the show finished |
 | A title with a suffix ("The Office (US)") | Searched without it |
 | Deleted from your server | Found by title if it can be proven, else skipped |
