@@ -292,7 +292,7 @@ class EndToEnd(unittest.TestCase):
         with open(bot.STATE) as f:
             saved = json.load(f)
         self.assertTrue(saved[f"jake:plex:{self.fakes}"].pop("retried"))
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"].pop("linked"), 2)
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"].pop("linked"), 3)
         show = bot.LINKS[f"jake:plex:{self.fakes}"]["tv:Game of Thrones:"]
         self.assertEqual((show["title"], show["title_by"], show["links"]), ("Game of Thrones", "tmdb", {"tmdb": 1399}), "how it was matched, for the Matching tab")
         special = show["plays"]["Game of Thrones S00E01"]
