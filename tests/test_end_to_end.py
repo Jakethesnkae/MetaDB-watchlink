@@ -291,7 +291,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(LOGGED["m1042"], {1: "2025-01-03"}, "dated plays go first, so later copies change nothing")
         with open(bot.STATE) as f:
             saved = json.load(f)
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}}, "skipped plays still move on")
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}, "ticks": True}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.
         before = json.dumps(LOGGED, sort_keys=True)

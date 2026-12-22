@@ -231,15 +231,18 @@ def plex_plays(src, since, undated):
                 meta[key] = {}  # removed from the library: Plex keeps the play but not the ids
         return meta.get(key, {})
 
+    # Further back than `since` once, for ticks an earlier version didn't read (sync_profile says so).
+    ticks_since = min(since, src.get("ticks_since") or since) if str(params["accountID"]) == "1" else since
+
     def newest_first(path, query, date, what):
-        """(row, when) for each row after `since`, a page at a time."""
+        """(row, when) for each row after ticks_since, a page at a time."""
         start = 0
         while True:
             rows = get_json(url + path, headers,
                             {**query, "X-Plex-Container-Start": start, "X-Plex-Container-Size": PAGE}).get("MediaContainer", {}).get("Metadata") or []
             for r in rows:
                 at = datetime.fromtimestamp(int(r.get(date) or 0), timezone.utc)
-                if at <= since:
+                if at <= ticks_since:
                     return
                 yield r, at
             if len(rows) < PAGE:
@@ -261,8 +264,11 @@ def plex_plays(src, since, undated):
                     "season": r["parentIndex"], "episode": r["index"], "aired": aired, "episode_title": r.get("title"), "at": at,
                     "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"}
 
-    plays, played = [], {}  # played: the newest play of each item
+    plays, played = [], {}  # played: the newest play of each item (None: sent before)
     for r, at in newest_first("/status/sessions/history/all", params, "viewedAt", "plays"):
+        if at <= since:
+            played.setdefault(str(r.get("ratingKey")), None)
+            continue
         p = play(r, at)
         if p:
             plays.append(p)
@@ -278,12 +284,13 @@ def plex_plays(src, since, undated):
             for r, at in newest_first(f"/library/sections/{section['key']}/all", {"type": kind, "sort": "lastViewedAt:desc"}, "lastViewedAt", "watched items"):
                 if not r.get("viewCount") or r.get("viewOffset"):  # only started, or being watched again
                     continue
-                p = played.get(str(r.get("ratingKey")))
-                if not p:
+                key = str(r.get("ratingKey"))
+                p = played.get(key)
+                if key not in played:
                     p = play(r, at)
                     if p:
                         plays.append(p)
-                elif p["at"] < at < p["at"] + timedelta(minutes=10):  # the same play, dated a moment later: not again next time
+                elif p and p["at"] < at < p["at"] + timedelta(minutes=10):  # the same play, dated a moment later: not again next time
                     p["at"] = at
     return sorted(plays, key=lambda p: p["at"])
 
@@ -498,10 +505,14 @@ def sync_profile(cfg, prof, state, dry_run):
         sid = source_id(prof, src)
         st = state.get(sid)
         first = st is None
-        if first:  # where the import starts
-            imp = str(prof.get("import", "all"))
-            start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
+        imp = str(prof.get("import", "all"))  # where the import starts
+        start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
+        if first:
             st = {"cursor": iso(start), "undated": imp == "all"}
+        if src["type"] == "plex" and not st.get("ticks"):  # synced before ticks were read: once, from the import's start
+            src = {**src, "ticks_since": start}
+            if not first:
+                log(f"{sid}: also looking for older items marked as watched by hand (once; it can take a few minutes)")
         st = dict(st, sent=dict(st.get("sent") or {}))  # a copy: a dry run must not move where the real sync is up to
         log(f"{sid}: reading history" + (" (the first import can take a few minutes)" if first and st["undated"] else f" since {st['cursor']}"))
         try:
@@ -542,6 +553,8 @@ def sync_profile(cfg, prof, state, dry_run):
             error = f"stopped, will retry next time: {e}"
         if not error:
             st["undated"] = False
+            if src["type"] == "plex":
+                st["ticks"] = True
             if not dry_run:
                 state[sid] = st
                 save_state(state)

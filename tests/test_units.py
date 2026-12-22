@@ -46,9 +46,35 @@ class Units(unittest.TestCase):
             self.assertEqual([(p["label"], int(p["at"].timestamp()) - t) for p in plays], [("Andor S01E01", 103), ("Andor S01E02", 200), ("Heat", 300)],
                              "a play that's also on the item is sent once; started, older and unwatched ones aren't")
             self.assertEqual(bot.plex_plays(src, plays[-1]["at"], True), [], "nothing again next time")
+            answers["/status/sessions/history/all"]["Metadata"].append({**ep, "ratingKey": "12", "index": 2, "viewedAt": t + 50})
+            late = datetime.fromtimestamp(t + 1000, timezone.utc)
+            self.assertEqual([p["label"] for p in bot.plex_plays({**src, "ticks_since": since}, late, True)], ["Heat"],
+                             "the one look further back: only what was never played, since plays were sent already")
             asked.clear()
-            self.assertEqual(len(bot.plex_plays({**src, "account_id": 5}, since, True)), 1)
+            self.assertEqual(len(bot.plex_plays({**src, "account_id": 5}, since, True)), 2, "their plays from the history")
             self.assertNotIn("/library/sections", asked, "the owner's ticks never go to someone else's profile")
+
+    def test_plex_looks_back_once(self):
+        cfg = {"watchlink_url": "http://w"}
+        asked = []
+
+        def fetch(src, since, undated):
+            asked.append(src.get("ticks_since"))
+            return [{"media": "movie", "name": "Heat", "label": "Heat", "at": datetime(2020, 1, 1, tzinfo=timezone.utc)}]
+        for imp, expected in (("all", bot.EPOCH), ("2019-05-01", datetime(2019, 5, 1, tzinfo=timezone.utc))):
+            prof = {"name": "me", "metadb_api_key": "mdb_x", "import": imp, "sources": [{"type": "plex", "url": "http://plex", "token": "t"}]}
+            state = {"me:plex:http://plex": {"cursor": "2025-01-01T00:00:00Z", "undated": False}}
+            asked.clear()
+            with mock.patch.dict(bot.FETCH, {"plex": fetch}), mock.patch.object(bot, "save_state"), mock.patch.object(bot, "record"), \
+                    mock.patch.object(bot, "remember"), mock.patch.object(bot, "log"), mock.patch.object(bot, "source_status"):
+                with mock.patch.object(bot, "send", side_effect=bot.Unreachable("down")):
+                    bot.sync_profile(cfg, prof, state, False)
+                with mock.patch.object(bot, "send", return_value=("logged", "", "m1", {})):
+                    bot.sync_profile(cfg, prof, state, True)
+                    for _ in range(2):
+                        bot.sync_profile(cfg, prof, state, False)
+            self.assertEqual(asked, [expected, expected, expected, None], "until it has worked for real, then never again")
+            self.assertEqual(state["me:plex:http://plex"]["cursor"], "2025-01-01T00:00:00Z", "an old tick doesn't move it back")
 
     def test_metadb_ref(self):
         self.assertEqual(bot.metadb_ref({"Tmdb": "550", "Imdb": "tt0137523"}), "550")

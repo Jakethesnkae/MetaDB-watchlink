@@ -22,7 +22,7 @@ Yes: each Plex account's plays are read separately. Give each person a profile w
 
 ## Does marking something as watched by hand count?
 
-Yes, on every server. On Plex, only for the server's owner. Items marked before you had this version are older than where Watchlink is up to: [import again](troubleshooting.md#import-everything-again) to bring them in.
+Yes, on every server. On Plex, only for the server's owner. Items you marked before Watchlink could read them come in by themselves on the first sync after updating, as far back as your `import` setting (with `"none"`, only new ones).
 
 ## What if I watch something twice?
 
