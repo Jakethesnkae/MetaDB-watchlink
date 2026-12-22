@@ -94,12 +94,14 @@
   .form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   .about p, .about li { color: #c8cfdf; max-width: 70ch; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; }
-  .card { display: block; color: inherit; text-decoration: none; border-radius: 10px; }
+  .card { display: flex; flex-direction: column; color: inherit; text-decoration: none; border-radius: 10px; }
   .card:hover .poster { border-color: rgba(45,212,191,.5); }
   .poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--panel2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); font-size: 34px; font-weight: 700; }
   .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .card b { display: block; margin-top: 8px; font-size: 14px; line-height: 1.35; }
+  .card .poster { flex: none; }
+  .card b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 8px; font-size: 14px; line-height: 1.35; }  /* the full title is in its tooltip */
   .card small { display: block; color: var(--muted); font-size: 12.5px; }
+  .card b + small { margin-bottom: 6px; } .card .bar { margin-top: auto; flex: none; }  /* lined up along the row, however long the titles */
   dialog { width: min(640px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
   dialog::backdrop { background: rgba(2, 4, 10, .65); backdrop-filter: blur(4px); }
   dialog form { display: flex; gap: 8px; margin: 12px 0; } dialog form input { flex: 1; min-width: 0; }
@@ -420,7 +422,7 @@ async function loadLibrary() {
       h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.title || "?").slice(0, 1)),
       h("b", {}, t.title || t.id), h("small", {}, [t.year, what].filter(Boolean).join(" · ")),
       h("div", { class: "bar", role: "img", "aria-label": what }, h("i", { style: `width:${pct}%` })),
-      t.watched ? h("small", {}, `last watched ${ago(t.watched)}`) : null);
+      h("small", {}, t.watched ? `last watched ${ago(t.watched)}` : "\u00a0"));
   }) : [h("div", { class: "empty" }, q ? "No titles match." : `Nothing here yet. ${label} appear once a play of them is logged.`)]));
 }
 
