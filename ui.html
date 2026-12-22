@@ -43,8 +43,16 @@
   .menu { display: none; background: none; border: 1px solid var(--line); border-radius: 9px; padding: 6px; }
   .grow { flex: 1; }
   .pill { font-size: 13px; padding: 3px 11px; border-radius: 999px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
-  .pill.live { color: var(--accent); border-color: rgba(45,212,191,.4); }
+  .state { display: inline-flex; align-items: center; gap: 8px; margin-right: 6px; font-size: 13px; color: var(--muted); }
+  .state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .state.live { color: var(--accent); }
+  .state.live::before { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .state.live::before { animation: none; } }
   .btn { border: 1px solid var(--line); background: var(--panel2); padding: 7px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap; }
+  .btn:hover:not(:disabled) { filter: brightness(1.2); }
+  .btn:active:not(:disabled) { filter: brightness(.9); }
+  .top .btn { height: 36px; padding: 0 16px; font-size: 14px; font-weight: 600; line-height: 1; }
   .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
   .btn.small { padding: 3px 10px; font-size: 13px; }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -145,9 +153,9 @@
     <button class="menu" id="menu" type="button" aria-label="Open the menu" aria-controls="side" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <h1 id="title">Dashboard</h1>
     <span class="grow"></span>
-    <span id="state" class="pill" role="status" aria-live="polite">Loading…</span>
+    <span id="state" class="state" role="status" aria-live="polite">Loading…</span>
     <span id="dry" class="pill" hidden>Dry run</span>
-    <button id="preview" class="btn hide-sm" type="button" title="Check what would be sent, without sending anything">Preview</button>
+    <button id="preview" class="btn hide-sm" type="button">Preview</button>
     <button id="sync" class="btn primary" type="button">Sync now</button>
   </div>
 
@@ -272,10 +280,14 @@ async function api(path, opts) {
 }
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 
+function renderSyncing(what) {
+  $("state").textContent = what ? (what === "preview" ? "Previewing…" : "Syncing…") : "Idle";
+  $("state").classList.toggle("live", !!what);
+}
+
 function renderStatus() {
   const s = status;
-  $("state").textContent = s.syncing ? (s.syncing === "preview" ? "Previewing…" : "Syncing…") : "Idle";
-  $("state").classList.toggle("live", !!s.syncing);
+  renderSyncing(s.syncing);
   $("n-next").textContent = s.syncing ? "now" : s.next_sync ? ago(s.next_sync) : "–";
   $("dry").hidden = !s.dry_run;
   $("setup").hidden = !s.setup;
@@ -288,8 +300,9 @@ function renderStatus() {
   $("signout").hidden = !s.editable;
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
   for (const id of ["sync", "preview", "m-add"]) {
-    $(id).disabled = !s.editable || (id !== "m-add" && !!s.syncing);
-    $(id).title = s.editable ? "" : "Set ui_password in config.toml to use this";
+    $(id).disabled = !s.editable || (id !== "m-add" && !!(s.syncing || s.setup));
+    $(id).title = !s.editable ? "Set ui_password in config.toml to use this" : id === "m-add" ? "" : s.setup ? "Fill in config.toml first"
+      : id === "preview" ? "Check what would be sent, without sending anything" : "Check for new plays now";
   }
   const total = { logged: 0, not_counted: 0, skipped: 0 };
   s.profiles.forEach((p) => p.sources.forEach((src) => Object.keys(total).forEach((k) => { total[k] += src.counts[k] || 0; })));
@@ -413,7 +426,11 @@ document.querySelectorAll(".filters .btn").forEach((b) => b.addEventListener("cl
 $("search").addEventListener("input", refresh);
 $("lib-search").addEventListener("input", () => loadLibrary());
 for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
-  $(id).addEventListener("click", async () => { try { await post(path); setTimeout(refresh, 800); } catch (err) { $("state").textContent = err.message; } });
+  $(id).addEventListener("click", async () => {
+    renderSyncing(id);  // straight away: the bot takes a moment to say so
+    $("sync").disabled = $("preview").disabled = true;
+    try { await post(path); setTimeout(refresh, 1500); } catch (err) { await refresh(); $("state").textContent = err.message; }
+  });
 }
 
 show();
