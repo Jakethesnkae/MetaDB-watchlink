@@ -6,7 +6,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /watchlink-server .
 
 FROM python:3.13-slim
 WORKDIR /app
-COPY bot.py sources.py ui.py ui.html login.html config.example.toml ./
+COPY bot.py sources.py ui.py link.py wizard.py ui.html login.html config.example.toml ./
 COPY --from=server /watchlink-server /app/watchlink-server
 RUN mkdir /config && chown 65534:65534 /config
 # The bot starts as root only to give /config to PUID:PGID, then runs as them (Unraid: 99:100). Started as

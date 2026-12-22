@@ -608,7 +608,7 @@ def load_config(path):
         if not p.get("name"):
             problems.append("each profile needs a name")
         if not str(p.get("metadb_api_key", "")).startswith("mdb_"):
-            problems.append(f"{name}: metadb_api_key (MetaDB → Settings → API keys; starts with mdb_)")
+            problems.append(f"{name}: metadb_api_key (press Connect under Settings in the web UI, or make one on MetaDB → Settings → Imports and apps; starts with mdb_)")
         imp = str(p.get("import", "all"))
         try:
             if imp not in ("all", "none"):
@@ -880,7 +880,7 @@ def main(argv):
     while CURRENT["cfg"].get("setup"):  # not usable yet: wait for it to be fixed, in the web UI or in the file
         if seen != CURRENT["cfg"]["setup"]:
             seen = CURRENT["cfg"]["setup"]
-            log(f"{seen}\nWaiting for config.toml: fill it in under Settings in the web UI (needs WATCHLINK_UI_PASSWORD), "
+            log(f"{seen}\nWaiting to be set up: open the web UI and follow the steps, "
                 "or edit the file. Syncing starts as soon as it's valid.")
         WAKE.wait(10)
         WAKE.clear()

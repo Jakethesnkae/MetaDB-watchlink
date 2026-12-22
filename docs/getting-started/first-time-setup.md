@@ -4,13 +4,26 @@ description: From an empty config to your first sync.
 
 # First-time setup
 
-On its first start, Watchlink writes a starter `config.toml` in `/config` and waits. The dashboard says what's missing. As soon as the config is valid, it starts syncing: no restart needed.
+Open the web UI (`http://<the machine running it>:8091`). A new install opens on a short setup, with a button per step:
+
+1. **Password.** Choose one for the web UI. (Skipped if you set `WATCHLINK_UI_PASSWORD`; you sign in with that.) Do this soon after installing: until then, anyone on your network could.
+2. **MetaDB.** Press **Connect MetaDB**, check that the page shows the same code, and press **Allow**. No account yet? Make one there.
+3. **Media server.** **Sign in with Plex** finds your server by itself; sign in as the server's owner. For Jellyfin, Emby or Silo, give the address and your own login. The password isn't kept.
+4. **Import.** Everything you've watched, only new plays, or since a date. Syncing starts.
+
+More servers, players and trackers go in `config.toml`, under **Settings**.
+
+## By hand
+
+The rest of this page fills in the same `config.toml` yourself. On its first start, Watchlink writes a starter one in `/config` and waits. As soon as it's valid, syncing starts: no restart needed.
 
 {% stepper %}
 {% step %}
-### Get a MetaDB API key
+### Connect your MetaDB account
 
-On MetaDB, open **Settings → API keys** and create a key. It starts with `mdb_`. Plays go to the account the key belongs to.
+In the web UI, open **Settings** and press **Connect**. MetaDB opens: check that it shows the same code, then press **Allow**. The key goes into your config by itself. This needs a web UI password.
+
+Without the web UI: on MetaDB, open **Settings → Imports and apps**, create an API key (it starts with `mdb_`) and paste it into the config. Plays go to the account the key belongs to.
 {% endstep %}
 
 {% step %}
