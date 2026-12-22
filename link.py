@@ -43,22 +43,43 @@ def profiles():
         return []
 
 
-def with_key(text, index, key):
-    """config.toml with the index-th profile's metadb_api_key set, everything else (comments too) as it was."""
+def quoted(v):
+    return json.dumps(str(v), ensure_ascii=False)
+
+
+def profile_lines(lines, index):
+    """Where the index-th profile starts, and where the next one does (or the file ends)."""
+    heads = [i for i, line in enumerate(lines) if re.match(r"\s*\[\[\s*profiles\s*\]\]", line)] + [len(lines)]
+    if not 0 <= index < len(heads) - 1:
+        raise ValueError("that profile isn't in config.toml")
+    return heads[index], heads[index + 1]
+
+
+def with_value(text, index, key, value):
+    """config.toml with one setting changed, everything else (comments too) as it was: the index-th profile's, or one
+    from the top of the file (index None)."""
     lines = text.splitlines(keepends=True)
-    heads = [i for i, line in enumerate(lines) if re.match(r"\s*\[\[\s*profiles\s*\]\]", line)]
-    start = heads[index]
+    start = -1 if index is None else profile_lines(lines, index)[0]
     end = next((i for i in range(start + 1, len(lines)) if re.match(r"\s*\[", lines[i])), len(lines))
-    at = next((i for i in range(start + 1, end) if re.match(r"\s*metadb_api_key\s*=", lines[i])), None)
+    at = next((i for i in range(start + 1, end) if re.match(rf"\s*{key}\s*=", lines[i])), None)
     if at is None:
-        lines[start] = lines[start].rstrip("\r\n") + "\n"
-        lines.insert(start + 1, f'metadb_api_key = "{key}"\n')
+        if start >= 0:
+            lines[start] = lines[start].rstrip("\r\n") + "\n"
+        lines.insert(start + 1, f"{key} = {quoted(value)}\n")
     else:
-        lines[at] = re.sub(r"""=\s*("[^"\n]*"|'[^'\n]*')?""", f'= "{key}"', lines[at], count=1)
+        lines[at] = re.sub(r"""=\s*("[^"\n]*"|'[^'\n]*')?""", lambda _: f"= {quoted(value)}", lines[at], count=1)
     out = "".join(lines)
-    if tomllib.loads(out)["profiles"][index].get("metadb_api_key") != key:
-        raise ValueError("couldn't place the key in config.toml")
+    cfg = tomllib.loads(out)
+    if (cfg if index is None else cfg["profiles"][index]).get(key) != value:
+        raise ValueError(f"couldn't change {key} in config.toml")
     return out
+
+
+def write(text):
+    tmp = bot.CONFIG + ".new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, bot.CONFIG)
 
 
 def save_key(name, index, key):
@@ -66,10 +87,7 @@ def save_key(name, index, key):
     names = [str(p.get("name") or "?") for p in cfg["profiles"]]
     if index >= len(names) or names[index] != name:
         index = names.index(name)
-    tmp = bot.CONFIG + ".new"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(with_key(text, index, key))
-    os.replace(tmp, bot.CONFIG)
+    write(with_value(text, index, "metadb_api_key", key))
     try:
         bot.CURRENT["cfg"] = bot.load_config(bot.CONFIG)
     except SystemExit as e:  # the media server isn't filled in yet: the key is saved, setup goes on

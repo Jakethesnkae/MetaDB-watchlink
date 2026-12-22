@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import bot
 import link
+import wizard
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "ui.html"), "rb") as f:
@@ -32,7 +33,13 @@ COOKIE, SESSION = "watchlink_session", 30 * 86400
 
 
 def password():
-    return str(bot.CURRENT["cfg"].get("ui_password") or os.environ.get("WATCHLINK_UI_PASSWORD") or "")
+    cfg = bot.CURRENT["cfg"]
+    if cfg.get("setup"):  # not a usable config yet: the password may already be in it
+        try:
+            cfg = bot.expand(link.raw_config()[1])
+        except (OSError, ValueError):
+            pass
+    return str(cfg.get("ui_password") or os.environ.get("WATCHLINK_UI_PASSWORD") or "")
 
 
 def session(pw, expires):
@@ -61,7 +68,7 @@ def status():
         profiles.append({"name": p["name"], "import": str(p.get("import", "all")), "sources": rows})
     return {**out, "profiles": profiles, "dry_run": bool(cfg.get("dry_run")), "interval_minutes": int(cfg.get("interval_minutes", 5)),
             "watchlink_url": cfg.get("watchlink_url") or "built in", "metadb_url": str(cfg.get("metadb_url", "https://metadb.net")).rstrip("/"),
-            "editable": bool(password()), "version": bot.VERSION, "setup": cfg.get("setup")}
+            "editable": bool(password()), "version": bot.VERSION, "setup": cfg.get("setup"), "claimable": not password() and wizard.claimable()}
 
 
 def save_matches(matches):
@@ -231,8 +238,49 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(given, str) or not hmac.compare_digest(given.encode(), pw.encode()):
             time.sleep(1)
             return self.answer(401, {"error": "That password isn't right."})
+        self.sign_in(pw)
+
+    def sign_in(self, pw):
         expires = int(time.time()) + SESSION
         self.answer(200, {"ok": True}, headers={"Set-Cookie": f"{COOKIE}={session(pw, expires)}; Max-Age={SESSION}; Path=/; HttpOnly; SameSite=Strict"})
+
+    def first_password(self):
+        """A new install's first visitor chooses the password. JSON only: another website's page can't send that here."""
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)))
+            given = body["password"]
+        except (ValueError, KeyError, TypeError):
+            given = None
+        if self.headers.get("Content-Type") != "application/json" or password() or not wizard.claimable():
+            return self.answer(403, {"error": "A password is already set, or config.toml is already filled in."})
+        try:
+            problem = wizard.choose_password(given)
+        except (OSError, ValueError) as e:
+            problem = f"config.toml couldn't be changed: {e}"
+        return self.answer(400, {"error": problem}) if problem else self.sign_in(given)
+
+    # Setup's steps (wizard.py). Each answers with where setup is now, or raises ValueError with what's wrong.
+    def _plex(body):
+        return {**wizard.state(), "url": wizard.plex_start()}
+
+    def _server(body):
+        if body.get("id"):
+            wizard.plex_choose(str(body["id"]), wizard.server_address(body["address"]) if body.get("address") else None)
+        else:
+            wizard.sign_in(body.get("type"), body.get("url"), body.get("user"), body.get("password"))
+        return wizard.state()
+
+    def _again(body):
+        wizard.set_server(status="idle")
+        return wizard.state()
+
+    def _finish(body):
+        problem = save_config(wizard.finished(body.get("import")))
+        if problem:
+            raise ValueError(problem)
+        return {"ok": True}
+
+    SETUP = {"/api/setup/plex": _plex, "/api/setup/server": _server, "/api/setup/again": _again, "/api/setup/finish": _finish}
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -241,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/login"):
             return self.answer(200, PAGE if u.path == "/" else LOGIN, "text/html; charset=utf-8")
         finding = u.path in ("/api/search", "/api/show", "/api/season")
-        if not self.allowed(changes=finding or u.path in ("/api/config", "/api/connect")):
+        if not self.allowed(changes=finding or u.path in ("/api/config", "/api/connect", "/api/setup")):
             return
         if finding:
             try:
@@ -267,6 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(200, {"text": f.read()})
         if u.path == "/api/connect":
             return self.answer(200, link.state())
+        if u.path == "/api/setup":
+            return self.answer(200, wizard.state())
         if u.path == "/api/library":
             kind = parse_qs(u.query).get("kind", [""])[0]
             with bot.LOCK:
@@ -288,13 +338,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.login()
         if u.path == "/api/logout":
             return self.answer(200, {"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
+        if u.path == "/api/setup/password":
+            return self.first_password()
         if not self.allowed(changes=True):
             return
         if u.path in ("/api/sync", "/api/preview"):
             bot.PENDING["preview"] = u.path == "/api/preview"
             bot.WAKE.set()
             return self.answer(202, {"ok": True})
-        if u.path in ("/api/config", "/api/matches", "/api/connect"):
+        if u.path in ("/api/config", "/api/matches", "/api/connect") or u.path in self.SETUP:
             size = int(self.headers.get("Content-Length") or 0)
             if size > 1048576:
                 return self.answer(400, {"error": "That's too long."})
@@ -303,9 +355,9 @@ class Handler(BaseHTTPRequestHandler):
                 assert isinstance(body, dict)
             except (ValueError, AssertionError):
                 return self.answer(400, {"error": "Malformed JSON."})
-            if u.path == "/api/connect":
+            if u.path == "/api/connect" or u.path in self.SETUP:
                 try:
-                    return self.answer(200, link.start(body.get("profile")))
+                    return self.answer(200, link.start(body.get("profile")) if u.path == "/api/connect" else self.SETUP[u.path](body))
                 except ValueError as e:
                     return self.answer(400, {"error": str(e)})
             if u.path == "/api/config":

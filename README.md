@@ -71,6 +71,8 @@ MetaDB's season lists, episode orders and search results are kept for 6 hours, s
 
 ## Set up the bot (homelab)
 
+Start the container and open `http://<the machine running the bot>:8091`. A new install walks you through it: choose a password, connect MetaDB, sign in to Plex, Jellyfin, Emby or Silo, and pick what to import. To fill in the config yourself instead:
+
 1. Your MetaDB account: once it runs, press **Connect** under **Settings** in the web UI (needs `ui_password`) and allow it on MetaDB. Or make a key on MetaDB under **Settings → Imports and apps** and paste it into the config.
 2. Get the files and make your config:
 
@@ -100,7 +102,7 @@ The container runs as user `1000:1000`. If `./config` belongs to someone else, s
    ```
 
 2. Set a **Web UI password** and **Apply**.
-3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, press **Connect** for your MetaDB account, fill in your media servers, and **Save**. Syncing starts straight away, no restart needed.
+3. Open the web UI from the container's icon and follow the setup: connect MetaDB, sign in to your media server and pick what to import. Syncing starts straight away.
 
 Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead: before the first sync the bot picks it up within a few seconds; after that, restart the container (changes saved in the web UI apply straight away).
 

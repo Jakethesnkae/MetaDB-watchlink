@@ -21,7 +21,7 @@ import link  # noqa: E402
 class WithKey(unittest.TestCase):
     def test_starter_config(self):
         text = (ROOT / "config.example.toml").read_text(encoding="utf-8")
-        out = link.with_key(text, 0, "mdb_new")
+        out = link.with_value(text, 0, "metadb_api_key", "mdb_new")
         self.assertEqual(tomllib.loads(out)["profiles"][0]["metadb_api_key"], "mdb_new")
         changed = [(a, b) for a, b in zip(text.splitlines(), out.splitlines()) if a != b]
         self.assertEqual(len(changed), 1, "only that line changes")
@@ -29,9 +29,9 @@ class WithKey(unittest.TestCase):
 
     def test_right_profile(self):
         text = '[[profiles]]\nname = "a"\nmetadb_api_key = "${A_KEY}"\n  [[profiles.sources]]\n  type = "plex"\n[[profiles]]\nname = "b"\n  [[profiles.sources]]\n  type = "plex"\n'
-        a = tomllib.loads(link.with_key(text, 0, "mdb_1"))["profiles"]
+        a = tomllib.loads(link.with_value(text, 0, "metadb_api_key", "mdb_1"))["profiles"]
         self.assertEqual((a[0]["metadb_api_key"], a[1].get("metadb_api_key")), ("mdb_1", None))
-        b = tomllib.loads(link.with_key(text, 1, "mdb_2"))["profiles"]
+        b = tomllib.loads(link.with_value(text, 1, "metadb_api_key", "mdb_2"))["profiles"]
         self.assertEqual((b[0]["metadb_api_key"], b[1]["metadb_api_key"], b[1]["sources"]), ("${A_KEY}", "mdb_2", [{"type": "plex"}]))
 
 
