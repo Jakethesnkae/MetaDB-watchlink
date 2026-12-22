@@ -14,8 +14,10 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import takewhile
 from urllib.parse import parse_qs, urlparse
 
 import bot
@@ -111,16 +113,18 @@ def find(path, q):
             raise ValueError("Type a title to search for.")
         return [{"id": r["id"], "title": r.get("name") or r.get("title"), "year": (r.get("first_air_date") or r.get("release_date") or "")[:4],
                  "poster_path": r.get("poster_path")} for r in metadb(f"/search/{media}", {"q": words}).get("results") or [] if r.get("id")][:20]
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")  # it's already tomorrow somewhere
+    aired = lambda x: (x.get("air_date") or "") <= tomorrow  # noqa: E731
     if not re.fullmatch(r"t?\d{1,15}", q.get("id", "")):
         raise ValueError("Which show?")
     if path == "/api/show":
         t = metadb(f"/tv/{q['id']}")
         return {"id": t["id"], "title": t.get("name"), "seasons": [{"season": s["season_number"], "name": s.get("name"), "episodes": s.get("episode_count")}
-                                                                  for s in t.get("seasons") or [] if s.get("season_number")]}  # MetaDB doesn't count specials
+                                                                  for s in t.get("seasons") or [] if s.get("season_number") and aired(s)]}  # MetaDB doesn't count specials
     if not re.fullmatch(r"\d{1,5}", q.get("season", "")):
         raise ValueError("Which season?")
     return [{"episode": e["episode_number"], "name": e.get("name"), "aired": e.get("air_date")}
-            for e in metadb(f"/tv/{q['id']}/season/{q['season']}").get("episodes") or [] if e.get("episode_number")]
+            for e in takewhile(aired, metadb(f"/tv/{q['id']}/season/{q['season']}").get("episodes") or []) if e.get("episode_number")]
 
 
 def unplaced():
@@ -132,7 +136,7 @@ def unplaced():
         key = (e["source"], e["media"], e["label"])
         if e["result"] != "preview" and key not in seen:
             seen.add(key)
-            if e["result"] in bot.FAILED:
+            if e["result"] in bot.UNPLACED:
                 out.append(e)
     return out
 
@@ -143,7 +147,7 @@ def links(source=None, key=None):
         if source is not None:
             return [{"label": label, **p} for label, p in bot.LINKS.get(source, {}).get(key, {}).get("plays", {}).items()][::-1]
         return sorted(({**{k: v for k, v in t.items() if k != "plays"}, "source": sid, "key": k2, "plays": len(t["plays"]),
-                        "failed": sum(p["result"] in bot.FAILED for p in t["plays"].values()), "poster_path": bot.LIBRARY.get(t.get("id"), {}).get("poster_path"),
+                        "failed": sum(p["result"] in bot.UNPLACED for p in t["plays"].values()), "poster_path": bot.LIBRARY.get(t.get("id"), {}).get("poster_path"),
                         "watched": max((p["watched"] or "" for p in t["plays"].values()), default="")}
                        for sid, titles in bot.LINKS.items() for k2, t in titles.items()), key=lambda t: t["watched"], reverse=True)
 

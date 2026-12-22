@@ -125,7 +125,8 @@ def load_events():
 
 # Plays that couldn't be placed, tried again by themselves: after a restart (so after every update), once a day (MetaDB
 # or TMDB may have added what was missing), and when a match is pinned.
-FAILED = ("not_counted", "skipped")
+UNPLACED = ("not_counted", "skipped")  # a match by hand can fix these
+FAILED = (*UNPLACED, "unaired")  # tried again
 RETRY = {}  # source id -> {play_id: the play}
 MATCHED = {"at": ""}  # when a match was last made by hand: its plays are tried again at once
 RETRY_SINCE = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}  # sources not retried after this are due
@@ -169,6 +170,13 @@ def failed_before(sid):
     """{(label, date)} of the plays History says couldn't be placed: how installs from before RETRY find theirs."""
     with LOCK:
         return {(e["label"], e["watched"]) for e in EVENTS if e["source"] == sid and e["result"] in FAILED}
+
+
+def failed_differently(sid, play, result):
+    """Whether History says a play failed for another reason than it does now (it was unknown, now it's unaired)."""
+    was = (play["label"], iso(play["at"]) if play["at"] else None)
+    with LOCK:
+        return any(e["source"] == sid and e["result"] in FAILED and e["result"] != result and (e["label"], e["watched"]) == was for e in EVENTS)
 
 
 def forget_failure(sid, play):
@@ -489,7 +497,7 @@ KEPT = {"rating": "MetaDB has a newer rating, or the same score", "watchlist": "
 
 
 def send(watchlink, key, play, dry_run, look=False):
-    """("logged" | "not_counted" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
+    """("logged" | "not_counted" | "unaired" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
     answer or None). look: only find out how it's matched; nothing is saved."""
     say = (lambda msg: None) if look else log
     kind = play.get("kind", "watched")
@@ -538,7 +546,7 @@ def send(watchlink, key, play, dry_run, look=False):
                     answer.setdefault("matched", {}).update({"title_by": "hand"}, **({"episode_by": "hand"} if match.get("label") else {}))
                 if answer.get("progress") is None:
                     say(f"  {play['label']}: not counted, {answer.get('note')}")
-                    return "not_counted", answer.get("note") or "", answer.get("id"), answer
+                    return "unaired" if answer.get("unaired") else "not_counted", answer.get("note") or "", answer.get("id"), answer
                 say(f"  logged {play['label']} -> {answer.get('id')}")
                 return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id"), answer
         except urllib.error.HTTPError as e:
@@ -697,7 +705,7 @@ def sync_profile(cfg, prof, state, dry_run):
                     note_outcome(sid, play, result)
                     link(sid, play, result, detail, metadb_id, answer)
                 if i >= len(plays):
-                    if result in FAILED:  # still: it's in History already
+                    if result in FAILED and not failed_differently(sid, play, result):  # still: it's in History already
                         continue
                     forget_failure(sid, play)
                 record(sid, play, result, detail, metadb_id)

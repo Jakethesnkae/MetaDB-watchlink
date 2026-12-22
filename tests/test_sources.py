@@ -328,6 +328,15 @@ class Sending(unittest.TestCase):
             state[sid]["retried"] = later(days=-2)
             self.assertEqual(sync(state), [], "placed: done with")
 
+            history.append(play(20, T("2025-03-02")))
+            why = lambda: [e["result"] for e in bot.EVENTS if e["label"][-2:] == "20"]  # noqa: E731
+            sync(state)
+            for result, expected in ("unaired", ["unaired"]), ("unaired", ["unaired"]), ("logged", ["logged"]):
+                state[sid]["retried"] = later(days=-2)
+                with mock.patch.object(bot, "send", lambda *a, **k: (result, "", "t1", {})):
+                    sync(state)
+                self.assertEqual(why(), expected, "History follows: not counted, then unaired, then logged")
+
     def test_once_and_on_change(self):
         items = [sources.listed("movie", {"tmdb": "1"}, "A", None, None, key="movie:1"),
                  sources.rating("movie", {"tmdb": "2"}, "B", None, 7.0, None, key="movie:2")]

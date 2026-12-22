@@ -202,6 +202,29 @@ func TestTmdbEpisodeOrder(t *testing.T) {
 	eq(t, te(3, 1, "", "anidb")[2], false, "AniDB numbering: never TheTVDB's order")
 }
 
+func TestUnaired(t *testing.T) {
+	var show, unknown Title
+	json.Unmarshal([]byte(`{"id": "t777004", "tmdb_id": 777004, "number_of_episodes": 9, "last_episode_to_air": {"season_number": 2, "episode_number": 1},
+		"seasons": [{"season_number": 0, "episode_count": 1}, {"season_number": 1, "episode_count": 4}, {"season_number": 2, "episode_count": 5}]}`), &show)
+	unknown = show
+	unknown.LastEpisodeToAir = nil
+	seasonsCache.put(777004, []Episode{{"2099-01-01", 0, 1, ""}, {"2030-01-01", 1, 4, "a wrong date"}, {"2026-12-14", 2, 1, ""}, {"2026-12-21", 2, 2, ""}, {"2026-12-22", 2, 3, ""}, {"2026-12-28", 2, 4, ""}, {"", 2, 5, ""}})
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		show *Title
+		n    int
+		want bool
+	}{{&show, 4, false}, {&show, 5, false}, {&show, 6, false}, {&show, 7, false}, {&show, 8, true}, {&show, 9, true}, {&show, 10, false}, {&unknown, 8, true}, {&unknown, 9, false}} {
+		_, yes, err := unaired(c.show, "k", c.n, now)
+		eq(t, [2]any{yes, err}, [2]any{c.want, error(nil)}, fmt.Sprintf("episode %d", c.n))
+	}
+	titles.put([2]string{"tv", "777004"}, &unknown)
+	metadbAPI = "http://127.0.0.1:1" // sending anything would fail
+	seasonsCache.put(777004, []Episode{{"2099-01-01", 2, 4, ""}})
+	out, err := (&server{}).place("tv", "777004", "k", &play{season: 2, episode: 4, numbering: "tmdb", at: time.Now()})
+	eq(t, [3]any{out["unaired"], out["note"], err}, [3]any{true, "it hasn't aired yet on TMDB (2099-01-01); it's sent once it has", error(nil)}, "not sent")
+}
+
 func TestOnlyOnTvdb(t *testing.T) { // TheTVDB: 14 episodes in seasons 1 and 2; TMDB: 12. Extra: S01E13-14 and S02E05-06.
 	var show Title
 	json.Unmarshal([]byte(`{"id": "t777002", "tmdb_id": 777002, "number_of_episodes": 24, "seasons": [{"season_number": 0, "episode_count": 3},

@@ -73,7 +73,7 @@
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
   .err { color: var(--bad); font-size: 13px; }
   .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); white-space: nowrap; }
-  .logged, .rated, .listed { color: var(--ok); } .unchanged { color: var(--muted); } .not_counted { color: var(--warn); } .skipped { color: var(--bad); } .preview { color: var(--info); }
+  .logged, .rated, .listed { color: var(--ok); } .unchanged, .unaired { color: var(--muted); } .not_counted { color: var(--warn); } .skipped { color: var(--bad); } .preview { color: var(--info); }
   .counts span { margin-right: 10px; white-space: nowrap; }
   .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .filters .btn { border-radius: 999px; padding: 4px 13px; font-size: 13px; }
@@ -273,7 +273,7 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchanged: "Kept", not_counted: "Not counted", skipped: "Skipped", preview: "Preview" };
+const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchanged: "Kept", not_counted: "Not counted", unaired: "Not aired yet", skipped: "Skipped", preview: "Preview" };
 const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo", tautulli: "Tautulli", tracearr: "Tracearr", kodi: "Kodi", stremio: "Stremio",
   simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
@@ -443,12 +443,12 @@ function linkBody(t, plays) {
   return [h("p", { class: "muted" }, ids ? `IDs from your server: ${ids}. ` : "Your server gave no IDs for it. ",
       status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
     h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "On MetaDB"), h("th", {}, "How"))), h("tbody", {}, plays.map((p) => {
-      const failed = p.result === "skipped" || p.result === "not_counted";
+      const failed = ["skipped", "not_counted", "unaired"].includes(p.result);
       return h("tr", {}, h("td", {}, t.media === "tv" ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
         h("td", {}, failed ? "–" : t.media === "tv" ? `S${String(p.season).padStart(2, "0")}E${String(p.episode).padStart(2, "0")}` : t.title,
           p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
         h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
-          status.editable ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"));
+          status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"));
     })))];
 }
 function renderLinks() {
