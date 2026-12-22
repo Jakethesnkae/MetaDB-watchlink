@@ -74,4 +74,10 @@ Not sure? Leave it out. Air dates still match most episodes. See [Matching](../u
 
 ## What counts as watched
 
-What your server calls watched: Plex logs a play near the end of an episode, Jellyfin and Emby when it's marked played. Two-episode files (`S01E05-E06`) count both episodes on Jellyfin, Emby and Silo. Plex lists each part as its own episode, so each counts when Plex logs it.
+What your server calls watched, whether you played it to the end or marked it as watched by hand. An item marked by hand is dated when you marked it.
+
+{% hint style="info" %}
+**Plex shared users:** marking by hand only works for the server's owner (`account_id = 1`). Plex doesn't show the owner's token what other people marked, so for them only real plays are sent.
+{% endhint %}
+
+Two-episode files (`S01E05-E06`) count both episodes on Jellyfin, Emby and Silo. Plex lists each part as its own episode, so each counts when Plex logs it.

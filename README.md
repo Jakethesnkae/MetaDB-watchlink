@@ -214,4 +214,5 @@ The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the
 - **Ratings from Plex, Emby and Jellyfin** aren't sent (Kodi's are), and reviews from anywhere.
 - **Removing a play** on your media server doesn't remove it on MetaDB.
 - **Air dates are trusted.** A wrong date on your server or on TMDB lands the play on the wrong episode.
+- **Marked as watched by hand on Plex** is sent for the server's owner only: Plex doesn't show the owner's token what shared users marked. Their real plays are sent.
 - **Plex and two-episode files:** Plex lists each part as its own episode, so each counts when Plex logs it.

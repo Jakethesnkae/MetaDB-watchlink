@@ -23,7 +23,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import sources
 
@@ -231,29 +231,61 @@ def plex_plays(src, since, undated):
                 meta[key] = {}  # removed from the library: Plex keeps the play but not the ids
         return meta.get(key, {})
 
-    plays, start = [], 0
-    while True:
-        rows = get_json(f"{url}/status/sessions/history/all", headers,
-                        {**params, "X-Plex-Container-Start": start, "X-Plex-Container-Size": PAGE}).get("MediaContainer", {}).get("Metadata") or []
-        for r in rows:
-            at = datetime.fromtimestamp(int(r.get("viewedAt") or 0), timezone.utc)
-            if at <= since:
-                return plays[::-1]
-            if r.get("type") == "movie":
-                movie = item(r.get("ratingKey"))
-                plays.append({"media": "movie", "ids": plex_ids(movie), "name": r.get("title"), "year": movie.get("year") or r.get("year"),
-                              "at": at, "label": r.get("title")})
-            elif r.get("type") == "episode" and r.get("index") is not None and r.get("parentIndex") is not None:
-                show = str(r.get("grandparentRatingKey") or r.get("grandparentKey", "")).rsplit("/", 1)[-1]
-                aired = r.get("originallyAvailableAt") or item(r.get("ratingKey")).get("originallyAvailableAt")
-                plays.append({"media": "tv", "ids": plex_ids(item(show)), "name": r.get("grandparentTitle"), "year": item(show).get("year"),
-                              "numbering": numbering(show),
-                              "season": r["parentIndex"], "episode": r["index"], "aired": aired, "episode_title": r.get("title"), "at": at,
-                              "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"})
-        if len(rows) < PAGE:
-            return plays[::-1]
-        start += PAGE
-        log(f"  read {start} plays from Plex so far…")
+    def newest_first(path, query, date, what):
+        """(row, when) for each row after `since`, a page at a time."""
+        start = 0
+        while True:
+            rows = get_json(url + path, headers,
+                            {**query, "X-Plex-Container-Start": start, "X-Plex-Container-Size": PAGE}).get("MediaContainer", {}).get("Metadata") or []
+            for r in rows:
+                at = datetime.fromtimestamp(int(r.get(date) or 0), timezone.utc)
+                if at <= since:
+                    return
+                yield r, at
+            if len(rows) < PAGE:
+                return
+            start += PAGE
+            log(f"  read {start} {what} from Plex so far…")
+
+    def play(r, at):
+        """What to send for a movie or an episode; None for anything else."""
+        if r.get("type") == "movie":
+            movie = item(r.get("ratingKey"))
+            return {"media": "movie", "ids": plex_ids(movie), "name": r.get("title"), "year": movie.get("year") or r.get("year"),
+                    "at": at, "label": r.get("title")}
+        if r.get("type") == "episode" and r.get("index") is not None and r.get("parentIndex") is not None:
+            show = str(r.get("grandparentRatingKey") or r.get("grandparentKey", "")).rsplit("/", 1)[-1]
+            aired = r.get("originallyAvailableAt") or item(r.get("ratingKey")).get("originallyAvailableAt")
+            return {"media": "tv", "ids": plex_ids(item(show)), "name": r.get("grandparentTitle"), "year": item(show).get("year"),
+                    "numbering": numbering(show),
+                    "season": r["parentIndex"], "episode": r["index"], "aired": aired, "episode_title": r.get("title"), "at": at,
+                    "label": f"{r.get('grandparentTitle')} S{r['parentIndex']:02}E{r['index']:02}"}
+
+    plays, played = [], {}  # played: the newest play of each item
+    for r, at in newest_first("/status/sessions/history/all", params, "viewedAt", "plays"):
+        p = play(r, at)
+        if p:
+            plays.append(p)
+            played.setdefault(str(r.get("ratingKey")), p)
+
+    # Ticked as watched by hand: Plex keeps that on the item, not in the history, and shows each token only its own
+    # account's ticks. So for the owner only: the owner's token would give the owner's ticks for anyone else.
+    if str(params["accountID"]) == "1":
+        for section in get_json(f"{url}/library/sections", headers).get("MediaContainer", {}).get("Directory") or []:
+            kind = {"movie": 1, "show": 4}.get(section.get("type"))  # 4: a show library's episodes
+            if not kind:
+                continue
+            for r, at in newest_first(f"/library/sections/{section['key']}/all", {"type": kind, "sort": "lastViewedAt:desc"}, "lastViewedAt", "watched items"):
+                if not r.get("viewCount") or r.get("viewOffset"):  # only started, or being watched again
+                    continue
+                p = played.get(str(r.get("ratingKey")))
+                if not p:
+                    p = play(r, at)
+                    if p:
+                        plays.append(p)
+                elif p["at"] < at < p["at"] + timedelta(minutes=10):  # the same play, dated a moment later: not again next time
+                    p["at"] = at
+    return sorted(plays, key=lambda p: p["at"])
 
 
 # ---------- Emby, Jellyfin and Silo (Jellyfin started as Emby; Silo speaks Jellyfin's API) ----------

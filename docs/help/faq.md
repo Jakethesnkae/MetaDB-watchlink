@@ -20,6 +20,10 @@ It's only a label, shown in the web UI and logs. MetaDB never sees it. Which acc
 
 Yes: each Plex account's plays are read separately. Give each person a profile with their own MetaDB key and their `account_id`. See [Several people](../configuration/several-people.md).
 
+## Does marking something as watched by hand count?
+
+Yes, on every server. On Plex, only for the server's owner. Items marked before you had this version are older than where Watchlink is up to: [import again](troubleshooting.md#import-everything-again) to bring them in.
+
 ## What if I watch something twice?
 
 Nothing changes on MetaDB. Progress only moves forward.

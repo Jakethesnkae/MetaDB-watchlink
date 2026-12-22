@@ -178,6 +178,8 @@ class Fakes(BaseHTTPRequestHandler):
             assert self.headers.get("X-Plex-Token") == "plextoken" and q["accountID"] == "1"
             start, size = int(q["X-Plex-Container-Start"]), int(q["X-Plex-Container-Size"])
             return self.json(200, {"MediaContainer": {"Metadata": PLEX_HISTORY[start:start + size]}})
+        if p == "/library/sections":
+            return self.json(200, {"MediaContainer": {"Directory": []}})
         if p == "/library/metadata/10":
             return self.json(200, {"MediaContainer": {"Metadata": [{"librarySectionID": 1, "Guid": [{"id": "tvdb://121361"}, {"id": "tmdb://1399"}]}]}})
         if p == "/library/sections/1/prefs":  # the library is set to TheTVDB's aired order
