@@ -378,8 +378,22 @@ func (s *server) place(media, ref, key string, p *play) (map[string]any, error) 
 	if media == "tv" {
 		matched["episode_by"], matched["season"], matched["episode"] = episodeBy, season, episode
 	}
+	n, _, _ := facts(media, t, season, episode, p.span)
+	if media == "tv" && n > 0 && t.TmdbID != 0 {
+		date, yes, err := unaired(t, key, n, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if yes {
+			if date == "" {
+				date = "no date yet"
+			}
+			out["progress"], out["unaired"], out["note"] = nil, true, "it hasn't aired yet on TMDB ("+date+"); it's sent once it has"
+			return out, nil
+		}
+	}
 	var progress *int
-	if n, _, _ := facts(media, t, season, episode, p.span); !p.look {
+	if !p.look {
 		if progress, err = markWatched(key, media, t, season, episode, p.at, p.span); err != nil {
 			return nil, err
 		}

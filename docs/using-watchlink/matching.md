@@ -33,7 +33,7 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 
 In the web UI, the **Matching** tab has **How everything is matched**: every title you've watched, with
 
-* its name on your server, and the title it became on MetaDB;
+* its name and year on your server, and the title it became on MetaDB. Titles with the same name get a row each;
 * **how the title was found**: by which ID, by its title and year, by the anime mappings, or by you;
 * **what it's linked to**: its pages on MetaDB, TMDB, TheTVDB and IMDb.
 
@@ -63,6 +63,7 @@ After an update from a version without this list, Watchlink fills it in by itsel
 | One file with two episodes (S01E05-E06) | Both count (Jellyfin, Emby, Silo) |
 | A special that TMDB lists as a regular episode, or the reverse | TMDB decides: its regular episodes count, its specials don't |
 | An episode TheTVDB has but TMDB doesn't | Not counted; the episodes after it still land on the right TMDB ones |
+| An episode that hasn't aired yet on TMDB | Not aired yet: it isn't sent, or offered when you match by hand. Watchlink sends it by itself once it has aired |
 | An episode TMDB doesn't list yet (a new season) | Not counted, rather than marking the show finished |
 | A title with a suffix ("The Office (US)") | Searched without it |
 | Deleted from your server | Found by title if it can be proven, else skipped |

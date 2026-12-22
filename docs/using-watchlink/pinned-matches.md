@@ -30,6 +30,8 @@ The same episode number is highlighted, if the season has it. Click the right ep
 
 That matches this one episode only. To use the show for everything with that name on your server, press **All of … is this show** instead: Watchlink then works out the episodes itself.
 
+If your server has two titles with the same name, the match only covers the one from the same year.
+
 ## Match a movie
 
 Press **Match**, search if needed, and click the movie.

@@ -147,6 +147,23 @@ class UI(unittest.TestCase):
                              "a show's pin isn't a movie's")
 
 
+    def test_same_name_other_year(self):
+        self.start("pw")
+        remake = {"name": "Twister", "media": "movie", "id": "m2", "year": 2024}
+        self.assertEqual(self.call("/api/matches", {"matches": [{**remake, "year": "24"}]}, password="pw")[0], 400)
+        self.assertEqual(self.call("/api/matches", {"matches": [remake]}, password="pw")[0], 200)
+        match = lambda year: (bot.pinned({"media": "movie", "name": "Twister", "year": year, "label": "Twister"}) or {}).get("id")  # noqa: E731
+        self.assertEqual((match("2024"), match(1996), match(None)), ("m2", None, "m2"), "not the other one; without a year, the name is all there is")
+        self.call("/api/matches", {"matches": [{"name": "Twister", "media": "movie", "id": "m1"}, remake]}, password="pw")
+        self.assertEqual((match(2024), match(1996)), ("m2", "m1"), "an older match without a year still covers the rest")
+        play = {"media": "movie", "name": "Twister", "label": "Twister", "at": None, "ids": {}}
+        with mock.patch.dict(bot.LINKS, clear=True), mock.patch.object(bot, "EVENTS", []):
+            for year in (1996, 2024):
+                bot.link("s", {**play, "year": year}, "skipped", "", None, None)
+                bot.record("s", {**play, "year": year}, "skipped")
+            self.assertEqual([t["server_year"] for t in json.loads(self.call("/api/links", password="pw")[1])], [1996, 2024], "a row each")
+            self.assertEqual([e["year"] for e in json.loads(self.call("/api/unplaced", password="pw")[1])], [2024, 1996])
+
     def test_links(self):
         self.start("pw")
         play = {"id": "t1", "season": 16, "episode": 1, "by": "title", "why": ""}
@@ -161,13 +178,15 @@ class UI(unittest.TestCase):
     def test_matching_one_episode(self):
         self.start("pw")
         bot.EVENTS[:] = [{"source": "s", "media": "tv", "label": f"Ninjago S15E{n}", "name": "Ninjago", "result": r}
-                         for n, r in ((18, "not_counted"), (19, "skipped"), (19, "logged"), (18, "not_counted"), (18, "preview"), (20, "skipped"))]
+                         for n, r in ((18, "not_counted"), (19, "skipped"), (19, "logged"), (18, "not_counted"), (18, "preview"), (20, "skipped"), (21, "unaired"))]
         self.assertEqual([e["label"] for e in json.loads(self.call("/api/unplaced", password="pw")[1])], ["Ninjago S15E20", "Ninjago S15E18"],
-                         "each one once, and not the one logged since")
+                         "each one once, not the one logged since, and not one that hasn't aired")
 
         api = {"/search/tv": {"results": [{"id": "t5", "name": "Ninjago", "first_air_date": "2012-01-14", "poster_path": "/n.jpg", "overview": "x"}]},
-               "/tv/t5": {"id": "t5", "name": "Ninjago", "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 16, "name": "Crystalized", "episode_count": 30}]},
-               "/tv/t5/season/16": {"episodes": [{"episode_number": 18, "name": "The Coming of the King", "air_date": "2022-10-01"}]}}
+               "/tv/t5": {"id": "t5", "name": "Ninjago", "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 16, "name": "Crystalized", "episode_count": 30},
+                                                                  {"season_number": 17, "name": "Next", "episode_count": 9, "air_date": "2999-01-01"}]},
+               "/tv/t5/season/16": {"episodes": [{"episode_number": 18, "name": "The Coming of the King", "air_date": "2022-10-01"},
+                                             {"episode_number": 19, "name": "Next", "air_date": "2999-01-01"}, {"episode_number": 20, "air_date": None}]}}
         asked = []
 
         def get_json(url, headers, params=None):
@@ -180,7 +199,7 @@ class UI(unittest.TestCase):
             self.assertEqual(self.call("/api/search?media=tv&q=ninjago")[0], 401, "it uses the API key: never without the password")
             get = lambda path: json.loads(self.call(path, password="pw")[1])  # noqa: E731
             self.assertEqual(get("/api/search?media=tv&q=ninjago"), [{"id": "t5", "title": "Ninjago", "year": "2012", "poster_path": "/n.jpg"}])
-            self.assertEqual(get("/api/show?id=t5")["seasons"], [{"season": 16, "name": "Crystalized", "episodes": 30}], "no specials: MetaDB doesn't count them")
+            self.assertEqual(get("/api/show?id=t5")["seasons"], [{"season": 16, "name": "Crystalized", "episodes": 30}], "no specials (MetaDB doesn't count them), nothing that hasn't aired")
             self.assertEqual(get("/api/season?id=t5&season=16"), [{"episode": 18, "name": "The Coming of the King", "aired": "2022-10-01"}])
             self.assertEqual(get("/api/show?id=t6"), {"error": "MetaDB doesn't have that."})
             for bad in ("/api/show?id=../me", "/api/season?id=t5&season=x", "/api/search?media=me&q=x", "/api/search?media=tv&q="):

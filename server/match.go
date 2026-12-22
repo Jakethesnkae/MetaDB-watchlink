@@ -29,6 +29,28 @@ func episodeNumber(t *Title, season, episode int) int {
 	return n
 }
 
+// unaired: whether a show's nth episode hasn't aired by now, and TMDB's date for it if it has one. One without a date
+// counts as unaired only when it comes after the last episode that aired. A day's slack: it's already tomorrow somewhere.
+func unaired(t *Title, key string, n int, now time.Time) (date string, yes bool, err error) {
+	last := 0
+	if l := t.LastEpisodeToAir; l != nil {
+		last = episodeNumber(t, l.Season, l.Episode)
+	}
+	if n <= last {
+		return "", false, nil // no need to read the seasons
+	}
+	eps, err := episodes(t, key)
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range eps {
+		if e.Season > 0 && episodeNumber(t, e.Season, e.Episode) == n {
+			return e.Aired, e.Aired > now.UTC().AddDate(0, 0, 1).Format("2006-01-02") || e.Aired == "" && last > 0, nil
+		}
+	}
+	return "", false, nil
+}
+
 // facts: (nth episode, episodes in total or 0 if unknown, minutes per episode) for a play; nth is 0 if TMDB doesn't
 // list that episode (a special, or not on TMDB yet), so nothing is counted rather than a guess. span: more episodes
 // in the same file (S01E01-E02 is episode 1, span 1).

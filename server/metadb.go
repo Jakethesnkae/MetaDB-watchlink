@@ -98,6 +98,8 @@ type Title struct {
 	OriginCountry    []string `json:"origin_country"`
 	LastEpisodeToAir *struct {
 		Runtime int `json:"runtime"`
+		Season  int `json:"season_number"`
+		Episode int `json:"episode_number"`
 	} `json:"last_episode_to_air"`
 	Seasons []struct {
 		SeasonNumber *int `json:"season_number"`
