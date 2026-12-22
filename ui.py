@@ -148,13 +148,14 @@ def find(path, q):
         return {"id": t["id"], "title": t.get("name"), "seasons": [{"season": s["season_number"], "name": s.get("name"), "episodes": s.get("episode_count")}
                                                                   for s in t.get("seasons") or [] if s.get("season_number") and aired(s)]}  # MetaDB doesn't count specials
     if path == "/api/order":  # each TheTVDB episode, and the TMDB one MetaDB pairs it with
-        out = []
-        try:
-            groups = (metadb(f"/tv/{q['id']}/orders/tvdb-default").get("order") or {}).get("groups") or []
-        except ValueError as e:
-            if not getattr(e, "missing", False):
-                raise  # not "none": it couldn't say
-            groups = []
+        out, groups = [], []
+        for name in ("tvdb-official", "tvdb-default"):  # MetaDB lists the aired order by TheTVDB's own name for it, "official"
+            try:
+                groups = (metadb(f"/tv/{q['id']}/orders/{name}").get("order") or {}).get("groups") or []
+                break
+            except ValueError as e:
+                if not getattr(e, "missing", False):
+                    raise  # not "none": it couldn't say
         for g in groups:
             n = re.search(r"(\d+)$", (g.get("name") or "").strip())  # not Specials
             if n:

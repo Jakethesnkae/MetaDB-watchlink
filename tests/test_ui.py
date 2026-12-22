@@ -225,7 +225,7 @@ class UI(unittest.TestCase):
         with mock.patch.object(bot, "get_json", busy), mock.patch.object(ui.time, "sleep", waited.append):
             answers[:] = [429, 502, {"order": {"groups": [{"name": "Season 1", "episodes": [{"name": "One"}]}]}}]
             self.assertEqual((len(json.loads(order()[1])[0]["episodes"]), waited), (1, [5, 10]), "a sync using up the limit is waited out")
-            answers[:] = [404]
+            answers[:] = [404, 404]  # by neither name
             self.assertEqual(json.loads(order()[1]), [], "MetaDB has none")
             self.assertEqual(order()[0], 400, "MetaDB couldn't say: never shown as none")
 

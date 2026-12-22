@@ -138,6 +138,7 @@
   [hidden] { display: none !important; }
 
   @media (max-width: 900px) {
+    .link .body { padding-left: 0; } .link td, .link th { min-width: 0; padding: 8px 4px; font-size: 12.5px; } .link th { font-size: 10px; letter-spacing: 0; } .link td .badge { white-space: normal; padding: 1px 7px; } .link td select { max-width: 100%; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .side { transform: translateX(-100%); width: min(80vw, 300px); }
@@ -543,7 +544,7 @@ function linkBody(t, plays, all) {
   return [h("p", { class: "muted" }, ids ? `IDs from your server: ${ids}. ` : "Your server gave no IDs for it. ",
       status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, year: t.server_year, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
     pick ? h("p", {}, "This show is numbered by ", numberedBy(t, 0)) : null,
-    h("div", { class: "wide" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "MetaDB"), tv ? [h("th", {}, "TheTVDB"), h("th", {}, "TMDB")] : null, h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
+    h("div", { class: "wide" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Server"), h("th", {}, "MetaDB"), tv ? [h("th", {}, "TheTVDB"), h("th", {}, "TMDB")] : null, h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
       const failed = ["skipped", "not_counted", "unaired", "uncountable"].includes(p.result), special = p.season === 0, there = p.season > 0 || special ? code(p.season, p.episode) : "–";
       const s = tv ? onServer(p.label)[0] || 0 : 0, tvdb = tv && all && p.id === t.id ? onTvdb(p, all) : null;
       const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : pick ? h("span", { class: "muted" }, "Looking up its episodes on TMDB and TheTVDB… ") : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;

@@ -270,7 +270,17 @@ func tvdbOrder(t *Title, order, key string) (map[[2]int][2]int, error) {
 			Groups []OrderGroup `json:"groups"`
 		} `json:"order"`
 	}
-	err := apiGet(fmt.Sprintf("/api/v1/tv/%d/orders/%s", t.TmdbID, order), key, &o)
+	ask := []string{order}
+	if order == "tvdb-default" {
+		ask = []string{"tvdb-official", order} // MetaDB lists the aired order by TheTVDB's own name for it, "official"
+	}
+	var err error
+	for _, name := range ask {
+		err = apiGet(fmt.Sprintf("/api/v1/tv/%d/orders/%s", t.TmdbID, name), key, &o)
+		if f, ok := err.(*Fail); !ok || f.Status != 404 {
+			break
+		}
+	}
 	if f, ok := err.(*Fail); ok && f.Code == "tvdb_unavailable" {
 		return nil, errTvdbDown
 	} else if ok && f.Status == 404 {
