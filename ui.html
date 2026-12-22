@@ -318,6 +318,16 @@ function h(tag, attrs = {}, ...kids) {
   for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
   return el;
 }
+// Shows these rows, keeping each one that's already there unchanged: redrawing a poster every few seconds makes it flicker.
+function fill(id, rows) {
+  const el = $(id), key = (n) => n.key || n.outerHTML, had = new Map([...el.children].map((n) => [key(n), n]));
+  rows.forEach((n, i) => {
+    const kept = had.get(key(n)) || n;
+    had.delete(key(n));
+    if (el.children[i] !== kept) el.insertBefore(kept, el.children[i] || null);
+  });
+  while (el.children.length > rows.length) el.lastElementChild.remove();
+}
 function ago(iso) {
   if (!iso) return "";
   const s = Math.round((Date.now() - Date.parse(iso)) / 1000), a = Math.abs(s);
@@ -367,7 +377,7 @@ function renderStatus() {
   const total = { logged: 0, not_counted: 0, skipped: 0 };
   s.profiles.forEach((p) => p.sources.forEach((src) => Object.keys(total).forEach((k) => { total[k] += src.counts[k] || 0; })));
   Object.entries(total).forEach(([k, v]) => { $(`n-${k}`).textContent = v.toLocaleString(); });
-  $("profiles").replaceChildren(...s.profiles.map((p) => h("div", { class: "panel" },
+  fill("profiles", s.profiles.map((p) => h("div", { class: "panel" },
     h("h2", {}, p.name, h("small", {}, `first import: ${p.import}`)),
     h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}, "Source"), h("th", { class: "hide-sm" }, "Address"), h("th", {}, "Up to"), h("th", {}, "Sent"), h("th", { class: "hide-sm" }, "Checked"))),
@@ -399,12 +409,15 @@ async function refresh() {
       const events = await api(`/api/events?limit=${page === "history" ? 500 : 8}${page === "history" && filter ? `&result=${filter}` : ""}`);
       const q = $("search").value.trim().toLowerCase();
       const shown = page === "history" && q ? events.filter((e) => `${e.label} ${e.detail}`.toLowerCase().includes(q)) : events;
-      $(page === "history" ? "events" : "recent").replaceChildren(...(shown.length ? shown.map(eventRow)
+      fill(page === "history" ? "events" : "recent", (shown.length ? shown.map(eventRow)
         : [h("div", { class: "empty" }, page === "history" ? "Nothing here yet." : "No plays yet. The first sync starts with the bot.")]));
     }
     if (LIBRARY[page]) await loadLibrary();
     if (page === "matches") await loadMatches();
-    if (page === "logs") $("logs").textContent = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
+    if (page === "logs") {
+      const text = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
+      if ($("logs").textContent !== text) $("logs").textContent = text;
+    }
   } catch (err) { $("state").textContent = `Can't reach the bot: ${err.message}`; }
 }
 
@@ -415,7 +428,7 @@ async function loadLibrary() {
   const shown = q ? titles.filter((t) => (t.title || "").toLowerCase().includes(q)) : titles;
   $("lib-title").textContent = label;
   $("lib-count").textContent = `${titles.length} title${titles.length === 1 ? "" : "s"}`;
-  $("library").replaceChildren(...(shown.length ? shown.map((t) => {
+  fill("library", (shown.length ? shown.map((t) => {
     const total = t.episodes || 0, pct = t.media === "tv" && total ? Math.min(100, Math.round(100 * t.progress / total)) : 100;
     const what = t.media === "movie" ? "Watched" : total ? `${t.progress} / ${total} episodes` : `${t.progress} episodes`;
     return h("a", { class: "card", href: `${status.metadb_url}/${t.media}/${t.id}`, target: "_blank", rel: "noopener", title: t.title },
@@ -427,28 +440,27 @@ async function loadLibrary() {
 }
 
 async function loadMatches() {
-  const was = JSON.stringify([links, matches]);
   [matches, unplaced, links] = await Promise.all([api("/api/matches"), api("/api/unplaced"), api("/api/links")]);
   renderUnplaced();
-  if (!links.length || JSON.stringify([links, matches]) !== was) renderLinks();  // unchanged: left alone, so what's open and scrolled to stays
-  $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
+  renderLinks();
+  fill("matchrows", (matches.length ? matches.map((m) => h("tr", {},
     h("td", {}, named(m.label || m.name, m.year), h("small", { class: "muted" }, m.label ? "" : m.numbering ? (m.on_season ? ` · season ${m.on_season}` : " · whole show") : m.media === "tv" ? " · whole show" : " · movie")),
     h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : m.numbering ? ` numbered by ${m.numbering === "tmdb" ? "TMDB" : "TheTVDB"}` : ""),
-    h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => x !== m), "Removed.") }, "Remove") : null)))
+    h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => !sameMatch(x, m)), "Removed.") }, "Remove") : null)))
     : [h("tr", {}, h("td", { colspan: "3", class: "empty" }, "None yet."))]));
 }
 function renderUnplaced() {
   const q = $("un-search").value.trim().toLowerCase(), shown = unplaced.filter((e) => e.label.toLowerCase().includes(q));
   $("un-count").textContent = unplaced.length;
-  $("unplaced").replaceChildren(...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
-    ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : []));
+  fill("unplaced", [...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
+    ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : [])]);
 }
 
 // How each title and episode was matched, and what it's linked to.
 const SITES = { tmdb: "TMDB", tvdb: "TheTVDB", imdb: "IMDb", anidb: "AniDB", anilist: "AniList", mal: "MyAnimeList", myanimelist: "MyAnimeList", kitsu: "Kitsu", simkl: "SIMKL" };
 const TITLE_BY = { name: "its title and year", "anime-sites": "anime ID mappings (AniBridge, animeApi)", metadb: "its MetaDB ID", hand: "your own match" };
 const EPISODE_BY = { "tvdb-order": "TheTVDB's order", date: "Same air date", title: "Same episode title", anibridge: "AniBridge's anime mappings", number: "Same number", hand: "Matched by you" };
-const opened = new Set();
+const opened = new Set(), rows = new Map();  // which titles are open, and each one's row as last shown
 const out = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 function sites(t) {
   const { tmdb, tvdb, imdb } = t.links || {}, tv = t.media === "tv", id = encodeURIComponent;
@@ -458,14 +470,16 @@ function sites(t) {
     imdb && out(`https://www.imdb.com/title/${id(imdb)}/`, "IMDb")];
 }
 function linkRow(t) {
-  const key = `${t.source} ${t.key}`, body = h("div", { class: "body" }), url = `/api/links?source=${encodeURIComponent(t.source)}&key=${encodeURIComponent(t.key)}`;
-  return h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
+  const key = `${t.source} ${t.key}`, sig = JSON.stringify([t, status.editable, matches.filter((m) => m.name === t.name)]), was = rows.get(key);
+  if (was && was.key === sig) return was;
+  const body = was ? was.lastElementChild : h("div", { class: "body" }), url = `/api/links?source=${encodeURIComponent(t.source)}&key=${encodeURIComponent(t.key)}`;
+  const row = h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
     if (!ev.target.open) return opened.delete(key);
     opened.add(key);
     try {
       const plays = await api(url);
-      body.replaceChildren(...linkBody(t, plays));
-      if (t.media === "tv" && t.id && status.editable) await numbersOf(t).then((all) => body.replaceChildren(...linkBody(t, plays, all)), () => {});  // MetaDB busy: shown without
+      body.replaceChildren(...linkBody(t, plays, numbers.get(t.id)));
+      if (t.media === "tv" && t.id && status.editable && !numbers.has(t.id)) await numbersOf(t).then((all) => body.replaceChildren(...linkBody(t, plays, all)), () => {});  // MetaDB busy: shown without
     } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
   } }, h("summary", {},
     h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
@@ -473,6 +487,9 @@ function linkRow(t) {
       h("small", {}, [t.id && t.title_by ? `Found by ${TITLE_BY[t.title_by] || `its ${SITES[t.title_by] || t.title_by} ID`}` : null, SERVERS[t.source.split(":")[1]],
         t.media === "tv" ? `${t.plays} episode${t.plays === 1 ? "" : "s"}` : "movie", t.failed ? `${t.failed} not placed` : null].filter(Boolean).join(" · "))),
     t.id ? h("div", { class: "to" }, sites(t)) : null), body);
+  row.key = sig;
+  rows.set(key, row);
+  return row;
 }
 const sameMatch = (x, m) => x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name) && String(x.year || "") === String(m.year || "") && (x.on_season ?? "") === (m.on_season ?? "");
 // Whose numbers the files of a season (0: the whole show) have: worked out for each episode, or picked here.
@@ -534,8 +551,8 @@ function linkBody(t, plays, all) {
 function renderLinks() {
   const q = $("ln-search").value.trim().toLowerCase(), shown = links.filter((t) => `${t.name} ${t.title || ""}`.toLowerCase().includes(q));
   $("ln-count").textContent = links.length;
-  $("links").replaceChildren(...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
-    ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : []));
+  fill("links", [...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
+    ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : [])]);
 }
 async function saveMatches(next, said) {
   $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";
