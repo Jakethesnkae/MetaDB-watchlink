@@ -124,6 +124,8 @@ def metadb(path, params=None):
             problem = ValueError({401: "MetaDB refused the API key.", 404: "MetaDB doesn't have that.",
                                   429: "MetaDB is busy: try again in a few seconds."}.get(e.code, f"MetaDB answered {e.code}."))
             problem.missing = e.code == 404
+            if problem.missing and b"tvdb_unavailable" in e.read():  # MetaDB can't say right now: not "none"
+                problem = ValueError("TheTVDB isn't answering MetaDB.")
             raise problem from None
         except OSError:
             raise ValueError("MetaDB can't be reached.") from None

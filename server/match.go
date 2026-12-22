@@ -214,6 +214,7 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 // Otherwise the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless
 // the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date. Last, the episode's title,
 // if only one has it (TheTVDB and TMDB can disagree on both the season and the date). by: how it was found; empty if it wasn't.
+// errTvdbDown if nothing else placed it and TheTVDB's order, which might have, can't be read right now.
 func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, by string, err error) {
 	byDate := func() (int, int, bool, error) {
 		if aired == "" {
@@ -265,14 +266,17 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 			steps = append(steps, name)
 		}
 	}
+	var down error
 	for _, step := range steps {
-		if s, e, ok, err := step.find(); err != nil {
+		if s, e, ok, err := step.find(); err == errTvdbDown {
+			down = err
+		} else if err != nil {
 			return 0, 0, "", err
 		} else if ok {
 			return s, e, step.by, nil
 		}
 	}
-	return 0, 0, "", nil
+	return 0, 0, "", down
 }
 
 // genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12".

@@ -207,6 +207,9 @@ class UI(unittest.TestCase):
             self.assertEqual(get("/api/order?id=t5"), [{"season": 1, "episodes": [{"episode": 1, "name": "One", "aired": "2012-01-14", "on": 1, "tmdb": 1},
                                                                                   {"episode": 2, "name": "Extra", "aired": None, "on": None, "tmdb": None}]}], "TheTVDB's, with TMDB's number")
             self.assertEqual(get("/api/show?id=t6"), {"error": "MetaDB doesn't have that."})
+            self.assertEqual(get("/api/order?id=t6"), [], "MetaDB has none")
+            with mock.patch.object(bot, "get_json", side_effect=urllib.error.HTTPError("", 404, "", {}, io.BytesIO(b'{"error":{"code":"tvdb_unavailable"}}'))):
+                self.assertEqual(get("/api/order?id=t6"), {"error": "TheTVDB isn't answering MetaDB."}, "MetaDB can't say: the page asks again")
             for bad in ("/api/show?id=../me", "/api/season?id=t5&season=x", "/api/search?media=me&q=x", "/api/search?media=tv&q="):
                 self.assertEqual(self.call(bad, password="pw")[0], 400, bad)
         self.assertEqual(set(asked), {"Bearer mdb_secretkey"})
