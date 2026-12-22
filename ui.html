@@ -56,7 +56,7 @@
   .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
   .btn.small { padding: 3px 10px; font-size: 13px; }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
-  main { padding: 24px 28px 48px; max-width: 1180px; }
+  main { padding: 24px 28px 48px; }
 
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px; }
   .panel h2 { font-size: 15px; margin: 0 0 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
@@ -94,12 +94,14 @@
   .form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   .about p, .about li { color: #c8cfdf; max-width: 70ch; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; }
-  .card { display: block; color: inherit; text-decoration: none; border-radius: 10px; }
+  .card { display: flex; flex-direction: column; color: inherit; text-decoration: none; border-radius: 10px; }
   .card:hover .poster { border-color: rgba(45,212,191,.5); }
   .poster { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--panel2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); font-size: 34px; font-weight: 700; }
   .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .card b { display: block; margin-top: 8px; font-size: 14px; line-height: 1.35; }
+  .card .poster { flex: none; }
+  .card b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 8px; font-size: 14px; line-height: 1.35; }  /* the full title is in its tooltip */
   .card small { display: block; color: var(--muted); font-size: 12.5px; }
+  .card b + small { margin-bottom: 6px; } .card .bar { margin-top: auto; flex: none; }  /* lined up along the row, however long the titles */
   dialog { width: min(640px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
   dialog::backdrop { background: rgba(2, 4, 10, .65); backdrop-filter: blur(4px); }
   dialog form { display: flex; gap: 8px; margin: 12px 0; } dialog form input { flex: 1; min-width: 0; }
@@ -316,6 +318,16 @@ function h(tag, attrs = {}, ...kids) {
   for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
   return el;
 }
+// Shows these rows, keeping each one that's already there unchanged: redrawing a poster every few seconds makes it flicker.
+function fill(id, rows) {
+  const el = $(id), key = (n) => n.key || n.outerHTML, had = new Map([...el.children].map((n) => [key(n), n]));
+  rows.forEach((n, i) => {
+    const kept = had.get(key(n)) || n;
+    had.delete(key(n));
+    if (el.children[i] !== kept) el.insertBefore(kept, el.children[i] || null);
+  });
+  while (el.children.length > rows.length) el.lastElementChild.remove();
+}
 function ago(iso) {
   if (!iso) return "";
   const s = Math.round((Date.now() - Date.parse(iso)) / 1000), a = Math.abs(s);
@@ -365,7 +377,7 @@ function renderStatus() {
   const total = { logged: 0, not_counted: 0, skipped: 0 };
   s.profiles.forEach((p) => p.sources.forEach((src) => Object.keys(total).forEach((k) => { total[k] += src.counts[k] || 0; })));
   Object.entries(total).forEach(([k, v]) => { $(`n-${k}`).textContent = v.toLocaleString(); });
-  $("profiles").replaceChildren(...s.profiles.map((p) => h("div", { class: "panel" },
+  fill("profiles", s.profiles.map((p) => h("div", { class: "panel" },
     h("h2", {}, p.name, h("small", {}, `first import: ${p.import}`)),
     h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}, "Source"), h("th", { class: "hide-sm" }, "Address"), h("th", {}, "Up to"), h("th", {}, "Sent"), h("th", { class: "hide-sm" }, "Checked"))),
@@ -397,12 +409,15 @@ async function refresh() {
       const events = await api(`/api/events?limit=${page === "history" ? 500 : 8}${page === "history" && filter ? `&result=${filter}` : ""}`);
       const q = $("search").value.trim().toLowerCase();
       const shown = page === "history" && q ? events.filter((e) => `${e.label} ${e.detail}`.toLowerCase().includes(q)) : events;
-      $(page === "history" ? "events" : "recent").replaceChildren(...(shown.length ? shown.map(eventRow)
+      fill(page === "history" ? "events" : "recent", (shown.length ? shown.map(eventRow)
         : [h("div", { class: "empty" }, page === "history" ? "Nothing here yet." : "No plays yet. The first sync starts with the bot.")]));
     }
     if (LIBRARY[page]) await loadLibrary();
     if (page === "matches") await loadMatches();
-    if (page === "logs") $("logs").textContent = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
+    if (page === "logs") {
+      const text = (await api("/api/logs")).join("\n") || "Nothing logged yet.";
+      if ($("logs").textContent !== text) $("logs").textContent = text;
+    }
   } catch (err) { $("state").textContent = `Can't reach the bot: ${err.message}`; }
 }
 
@@ -413,40 +428,39 @@ async function loadLibrary() {
   const shown = q ? titles.filter((t) => (t.title || "").toLowerCase().includes(q)) : titles;
   $("lib-title").textContent = label;
   $("lib-count").textContent = `${titles.length} title${titles.length === 1 ? "" : "s"}`;
-  $("library").replaceChildren(...(shown.length ? shown.map((t) => {
+  fill("library", (shown.length ? shown.map((t) => {
     const total = t.episodes || 0, pct = t.media === "tv" && total ? Math.min(100, Math.round(100 * t.progress / total)) : 100;
     const what = t.media === "movie" ? "Watched" : total ? `${t.progress} / ${total} episodes` : `${t.progress} episodes`;
     return h("a", { class: "card", href: `${status.metadb_url}/${t.media}/${t.id}`, target: "_blank", rel: "noopener", title: t.title },
       h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.title || "?").slice(0, 1)),
       h("b", {}, t.title || t.id), h("small", {}, [t.year, what].filter(Boolean).join(" · ")),
       h("div", { class: "bar", role: "img", "aria-label": what }, h("i", { style: `width:${pct}%` })),
-      t.watched ? h("small", {}, `last watched ${ago(t.watched)}`) : null);
+      h("small", {}, t.watched ? `last watched ${ago(t.watched)}` : "\u00a0"));
   }) : [h("div", { class: "empty" }, q ? "No titles match." : `Nothing here yet. ${label} appear once a play of them is logged.`)]));
 }
 
 async function loadMatches() {
-  const was = JSON.stringify([links, matches]);
   [matches, unplaced, links] = await Promise.all([api("/api/matches"), api("/api/unplaced"), api("/api/links")]);
   renderUnplaced();
-  if (!links.length || JSON.stringify([links, matches]) !== was) renderLinks();  // unchanged: left alone, so what's open and scrolled to stays
-  $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
+  renderLinks();
+  fill("matchrows", (matches.length ? matches.map((m) => h("tr", {},
     h("td", {}, named(m.label || m.name, m.year), h("small", { class: "muted" }, m.label ? "" : m.numbering ? (m.on_season ? ` · season ${m.on_season}` : " · whole show") : m.media === "tv" ? " · whole show" : " · movie")),
     h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : m.numbering ? ` numbered by ${m.numbering === "tmdb" ? "TMDB" : "TheTVDB"}` : ""),
-    h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => x !== m), "Removed.") }, "Remove") : null)))
+    h("td", {}, status.editable ? h("button", { class: "btn small", type: "button", onclick: () => saveMatches(matches.filter((x) => !sameMatch(x, m)), "Removed.") }, "Remove") : null)))
     : [h("tr", {}, h("td", { colspan: "3", class: "empty" }, "None yet."))]));
 }
 function renderUnplaced() {
   const q = $("un-search").value.trim().toLowerCase(), shown = unplaced.filter((e) => e.label.toLowerCase().includes(q));
   $("un-count").textContent = unplaced.length;
-  $("unplaced").replaceChildren(...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
-    ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : []));
+  fill("unplaced", [...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
+    ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : [])]);
 }
 
 // How each title and episode was matched, and what it's linked to.
 const SITES = { tmdb: "TMDB", tvdb: "TheTVDB", imdb: "IMDb", anidb: "AniDB", anilist: "AniList", mal: "MyAnimeList", myanimelist: "MyAnimeList", kitsu: "Kitsu", simkl: "SIMKL" };
 const TITLE_BY = { name: "its title and year", "anime-sites": "anime ID mappings (AniBridge, animeApi)", metadb: "its MetaDB ID", hand: "your own match" };
 const EPISODE_BY = { "tvdb-order": "TheTVDB's order", date: "Same air date", title: "Same episode title", anibridge: "AniBridge's anime mappings", number: "Same number", hand: "Matched by you" };
-const opened = new Set();
+const opened = new Set(), rows = new Map();  // which titles are open, and each one's row as last shown
 const out = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 function sites(t) {
   const { tmdb, tvdb, imdb } = t.links || {}, tv = t.media === "tv", id = encodeURIComponent;
@@ -456,14 +470,19 @@ function sites(t) {
     imdb && out(`https://www.imdb.com/title/${id(imdb)}/`, "IMDb")];
 }
 function linkRow(t) {
-  const key = `${t.source} ${t.key}`, body = h("div", { class: "body" }), url = `/api/links?source=${encodeURIComponent(t.source)}&key=${encodeURIComponent(t.key)}`;
-  return h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
+  const key = `${t.source} ${t.key}`, sig = JSON.stringify([t, status.editable, matches.filter((m) => m.name === t.name)]), was = rows.get(key);
+  if (was && was.key === sig) return was;
+  const body = was ? was.lastElementChild : h("div", { class: "body" }), url = `/api/links?source=${encodeURIComponent(t.source)}&key=${encodeURIComponent(t.key)}`;
+  const row = h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
     if (!ev.target.open) return opened.delete(key);
     opened.add(key);
     try {
       const plays = await api(url);
-      body.replaceChildren(...linkBody(t, plays));
-      if (t.media === "tv" && t.id && status.editable) await numbersOf(t).then((all) => body.replaceChildren(...linkBody(t, plays, all)), () => {});  // MetaDB busy: shown without
+      body.replaceChildren(...linkBody(t, plays, numbers.get(t.id)));
+      while (t.media === "tv" && t.id && status.editable && !numbers.has(t.id) && row.open && row.isConnected) {  // until MetaDB has answered
+        try { body.replaceChildren(...linkBody(t, plays, await numbersOf(t))); } catch (_) {}
+        if (!numbers.has(t.id)) await new Promise((done) => setTimeout(done, 15000));
+      }
     } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
   } }, h("summary", {},
     h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
@@ -471,6 +490,9 @@ function linkRow(t) {
       h("small", {}, [t.id && t.title_by ? `Found by ${TITLE_BY[t.title_by] || `its ${SITES[t.title_by] || t.title_by} ID`}` : null, SERVERS[t.source.split(":")[1]],
         t.media === "tv" ? `${t.plays} episode${t.plays === 1 ? "" : "s"}` : "movie", t.failed ? `${t.failed} not placed` : null].filter(Boolean).join(" · "))),
     t.id ? h("div", { class: "to" }, sites(t)) : null), body);
+  row.key = sig;
+  rows.set(key, row);
+  return row;
 }
 const sameMatch = (x, m) => x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name) && String(x.year || "") === String(m.year || "") && (x.on_season ?? "") === (m.on_season ?? "");
 // Whose numbers the files of a season (0: the whole show) have: worked out for each episode, or picked here.
@@ -487,8 +509,11 @@ function numberedBy(t, season) {
 const numbers = new Map();  // MetaDB's id -> its seasons on TMDB, and on TheTVDB with the TMDB episode each one is
 async function numbersOf(t) {
   if (!numbers.has(t.id)) {
-    const [show, tvdb] = await Promise.all([api(`/api/show?id=${t.id}`), api(`/api/order?id=${t.id}`).catch(() => [])]);  // not every show is on TheTVDB
-    numbers.set(t.id, { tmdb: new Map(show.seasons.map((x) => [x.season, x.episodes || 0])), tvdb: new Map(tvdb.map((x) => [x.season, x.episodes])) });
+    let why = "";
+    const [show, tvdb] = await Promise.all([api(`/api/show?id=${t.id}`), api(`/api/order?id=${t.id}`).catch((err) => { why = `TheTVDB's list couldn't be loaded (${err.message.replace(/\.$/, "")}): trying again.`; return []; })]);
+    const all = { tmdb: new Map(show.seasons.map((x) => [x.season, x.episodes || 0])), tvdb: new Map(tvdb.map((x) => [x.season, x.episodes])), again: !!why, why: why || (tvdb.length ? "" : "MetaDB has no TheTVDB list for this show.") };
+    if (why) return all;  // not kept: it's asked for again
+    numbers.set(t.id, all);
   }
   return numbers.get(t.id);
 }
@@ -507,6 +532,7 @@ function whose(season, plays, all) {
   const tmdb = all.tmdb.get(season) || 0, tvdb = (all.tvdb.get(season) || []).length, has = (n, who) => `${who} has ${n || "no"} episode${n === 1 ? "" : "s"}`;
   const like = (count, at) => plays.every((p) => { const [s, e] = onServer(p.label), x = at(p); return p.season === null ? e <= count : x && x[0] === s && x[1] === e; });  // null: not placed
   const isTmdb = like(tmdb, (p) => [p.season, p.episode]), isTvdb = like(tvdb, (p) => onTvdb(p, all));
+  if (all.why) return `${isTmdb ? "Matches TMDB" : "Doesn't match TMDB all the way"}: ${tmdb} episode${tmdb === 1 ? "" : "s"}. ${all.why}`;
   return `${isTmdb && isTvdb ? "Matches TMDB and TheTVDB" : isTvdb ? "Matches TheTVDB" : isTmdb ? "Matches TMDB" : "Matches neither all the way"}: ${
     tmdb === tvdb ? `${tmdb} episode${tmdb === 1 ? "" : "s"} on both` : `${has(tvdb, "TheTVDB")}, ${has(tmdb, "TMDB")}`}.`;
 }
@@ -520,11 +546,11 @@ function linkBody(t, plays, all) {
     h("div", { class: "wide" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "MetaDB"), tv ? [h("th", {}, "TheTVDB"), h("th", {}, "TMDB")] : null, h("th", {}, "How"))), h("tbody", {}, plays.flatMap((p) => {
       const failed = ["skipped", "not_counted", "unaired", "uncountable"].includes(p.result), special = p.season === 0, there = p.season > 0 || special ? code(p.season, p.episode) : "–";
       const s = tv ? onServer(p.label)[0] || 0 : 0, tvdb = tv && all && p.id === t.id ? onTvdb(p, all) : null;
-      const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;
+      const head = s && s !== season ? h("tr", {}, h("td", { colspan: "5" }, h("b", {}, `Season ${s}`), " ", all ? h("span", { class: "muted" }, `${whose(s, plays.filter((x) => onServer(x.label)[0] === s && x.id === t.id), all)} `) : pick ? h("span", { class: "muted" }, "Looking up its episodes on TMDB and TheTVDB… ") : null, ...(pick ? ["Numbered by ", ...numberedBy(t, s)] : []))) : null;
       season = s || season;
       return [head, h("tr", {}, h("td", {}, tv ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
         h("td", {}, failed ? "–" : tv ? there : t.title, p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
-        tv ? [h("td", {}, all ? (tvdb ? code(...tvdb) : "–") : ""), h("td", {}, there, special ? h("small", { class: "muted" }, " special") : null)] : null,
+        tv ? [h("td", {}, all && !all.again ? (tvdb ? code(...tvdb) : "–") : ""), h("td", {}, there, special ? h("small", { class: "muted" }, " special") : null)] : null,
         h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
           status.editable && p.result !== "unaired" ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, year: t.server_year, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : tv ? EPISODE_BY[p.by] || p.by : "Same as the title"))];
     }).filter(Boolean))))].filter(Boolean);
@@ -532,8 +558,8 @@ function linkBody(t, plays, all) {
 function renderLinks() {
   const q = $("ln-search").value.trim().toLowerCase(), shown = links.filter((t) => `${t.name} ${t.title || ""}`.toLowerCase().includes(q));
   $("ln-count").textContent = links.length;
-  $("links").replaceChildren(...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
-    ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : []));
+  fill("links", [...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
+    ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : [])]);
 }
 async function saveMatches(next, said) {
   $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";

@@ -206,6 +206,7 @@ def link(sid, play, result, detail, metadb_id, answer):
         if metadb_id:
             t.update(id=metadb_id, title=answer.get("title"), year=answer.get("year"), title_by=how.get("title_by") or t.get("title_by"),
                      links={k: how[k] for k in ("tmdb", "imdb", "tvdb") if how.get(k)})
+        t["changed"] = time.time()  # so the page knows to show it anew
         t["plays"].pop(play["label"], None)  # the newest last
         t["plays"][play["label"]] = {"result": result, "why": detail if result in FAILED else "", "watched": iso(play["at"]) if play["at"] else None, "id": metadb_id,
                                      "season": how.get("season"), "episode": how.get("episode"), "by": how.get("episode_by")}

@@ -113,14 +113,20 @@ def metadb(path, params=None):
     cfg = bot.CURRENT["cfg"]
     if not cfg.get("profiles"):
         raise ValueError("Fill in config.toml first.")
-    try:
-        return bot.get_json(str(cfg.get("metadb_url") or "https://metadb.net").rstrip("/") + "/api/v1" + path,
-                            {"Authorization": f"Bearer {cfg['profiles'][0]['metadb_api_key']}"}, params)
-    except bot.urllib.error.HTTPError as e:
-        raise ValueError({401: "MetaDB refused the API key.", 404: "MetaDB doesn't have that.",
-                          429: "MetaDB is busy: try again in a few seconds."}.get(e.code, f"MetaDB answered {e.code}.")) from None
-    except OSError:
-        raise ValueError("MetaDB can't be reached.") from None
+    for wait in (5, 10, 10, 0):  # a sync uses up MetaDB's 40 requests every 10 seconds: worth a short wait
+        try:
+            return bot.get_json(str(cfg.get("metadb_url") or "https://metadb.net").rstrip("/") + "/api/v1" + path,
+                                {"Authorization": f"Bearer {cfg['profiles'][0]['metadb_api_key']}"}, params)
+        except bot.urllib.error.HTTPError as e:
+            if wait and (e.code == 429 or e.code >= 500):
+                time.sleep(wait)
+                continue
+            problem = ValueError({401: "MetaDB refused the API key.", 404: "MetaDB doesn't have that.",
+                                  429: "MetaDB is busy: try again in a few seconds."}.get(e.code, f"MetaDB answered {e.code}."))
+            problem.missing = e.code == 404
+            raise problem from None
+        except OSError:
+            raise ValueError("MetaDB can't be reached.") from None
 
 
 def find(path, q):
@@ -141,11 +147,17 @@ def find(path, q):
                                                                   for s in t.get("seasons") or [] if s.get("season_number") and aired(s)]}  # MetaDB doesn't count specials
     if path == "/api/order":  # each TheTVDB episode, and the TMDB one MetaDB pairs it with
         out = []
-        for g in (metadb(f"/tv/{q['id']}/orders/tvdb-default").get("order") or {}).get("groups") or []:
+        try:
+            groups = (metadb(f"/tv/{q['id']}/orders/tvdb-default").get("order") or {}).get("groups") or []
+        except ValueError as e:
+            if not getattr(e, "missing", False):
+                raise  # not "none": it couldn't say
+            groups = []
+        for g in groups:
             n = re.search(r"(\d+)$", (g.get("name") or "").strip())  # not Specials
             if n:
-                out.append({"season": int(n[1]), "episodes": [{"episode": i, "name": e.get("name"), "aired": e.get("airDate"), "on": e.get("season"), "tmdb": e.get("episode")}
-                                                               for i, e in enumerate(g.get("episodes") or [], 1) if (e.get("airDate") or "") <= tomorrow]})
+                out.append({"season": int(n[1]), "episodes": [{"episode": i, "name": e.get("name"), "aired": e.get("air_date"), "on": e.get("season"), "tmdb": e.get("episode")}
+                                                               for i, e in enumerate(g.get("episodes") or [], 1) if aired(e)]})
         return out
     if not re.fullmatch(r"\d{1,5}", q.get("season", "")):
         raise ValueError("Which season?")
