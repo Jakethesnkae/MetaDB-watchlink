@@ -21,4 +21,4 @@ It needs:
 | Unraid | [Unraid](unraid.md) |
 | Docker or Docker Compose (any Linux machine, Portainer, a NAS) | [Docker setup](docker-setup.md) |
 
-You also need a **MetaDB API key**: on MetaDB, open **Settings → API keys** and create one. It starts with `mdb_`.
+You also need a **MetaDB account**: press **Connect** in the web UI once it runs, or open **Settings → Imports and apps** on MetaDB and create an API key. It starts with `mdb_`.

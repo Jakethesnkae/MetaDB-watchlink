@@ -8,9 +8,11 @@ On its first start, Watchlink writes a starter `config.toml` in `/config` and wa
 
 {% stepper %}
 {% step %}
-### Get a MetaDB API key
+### Connect your MetaDB account
 
-On MetaDB, open **Settings → API keys** and create a key. It starts with `mdb_`. Plays go to the account the key belongs to.
+In the web UI, open **Settings** and press **Connect**. MetaDB opens: check that it shows the same code, then press **Allow**. The key goes into your config by itself. This needs a web UI password.
+
+Without the web UI: on MetaDB, open **Settings → Imports and apps**, create an API key (it starts with `mdb_`) and paste it into the config. Plays go to the account the key belongs to.
 {% endstep %}
 
 {% step %}

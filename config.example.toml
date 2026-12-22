@@ -17,7 +17,7 @@ ui_password = ""
 # One profile per person. Each sends to that person's MetaDB account.
 [[profiles]]
 name = "me"                   # any label: shown in the web UI and logs
-metadb_api_key = ""          # MetaDB → Settings → API keys (starts with mdb_)
+metadb_api_key = ""          # press Connect in the web UI's Settings, or paste one (starts with mdb_)
 
 # What to import the first time: "all", "none" (only new plays from now on), or a date like "2025-01-01".
 import = "all"

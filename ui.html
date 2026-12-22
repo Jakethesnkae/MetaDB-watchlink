@@ -240,6 +240,12 @@
     </section>
 
     <section data-page="settings" hidden>
+      <div class="panel" id="connect" hidden>
+        <h2>MetaDB account</h2>
+        <p class="muted" style="margin-top:0">Press Connect, then allow it on MetaDB. The key goes into config.toml by itself.</p>
+        <table><tbody id="connectrows"></tbody></table>
+        <p id="connectmsg" class="msg" role="status" aria-live="polite" style="margin-left:0"></p>
+      </div>
       <div class="panel">
         <h2>config.toml <small id="confignote"></small></h2>
         <p class="muted" style="margin-top:0">Checked before it's saved, and applied from the next sync. A new <span class="mono">ui_port</span> needs a restart.</p>
@@ -321,7 +327,7 @@ function renderStatus() {
   $("setup").hidden = !s.setup;
   if (s.setup) {
     $("setup-how").replaceChildren(...(s.editable
-      ? ["Fill in config.toml under ", h("a", { href: "#settings" }, "Settings"), ". Syncing starts as soon as it's valid. What's missing:"]
+      ? ["Connect your MetaDB account and fill in config.toml under ", h("a", { href: "#settings" }, "Settings"), ". Syncing starts as soon as it's valid. What's missing:"]
       : ["Fill in config.toml in the bot's config folder (on Unraid: appdata/metadb-watchlink), or set a web UI password to do it here. Syncing starts as soon as it's valid. What's missing:"]));
     $("setup-problems").textContent = s.setup;
   }
@@ -526,8 +532,31 @@ async function loadConfig() {
     $("configtext").disabled = true; $("save").disabled = true;
     return;
   }
-  try { $("configtext").value = (await api("/api/config")).text; $("configtext").disabled = false; $("save").disabled = false; $("confignote").textContent = ""; }
+  try { $("configtext").value = loaded = (await api("/api/config")).text; $("configtext").disabled = false; $("save").disabled = false; $("confignote").textContent = ""; }
   catch (err) { $("savemsg").className = "msg bad"; $("savemsg").textContent = err.message; }
+}
+// Connecting a profile to MetaDB: a tab opens on its approval page, and this waits for the answer.
+let connecting = null, loaded = "";
+async function loadConnect() {
+  if (!status || !status.editable) { $("connect").hidden = true; return; }
+  let s;
+  try { s = await api("/api/connect"); } catch { return; }
+  $("connect").hidden = !s.profiles.length;
+  $("connectrows").replaceChildren(...s.profiles.map((p, i) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.connected ? "Connected" : "Not connected"),
+    h("td", {}, h("button", { class: p.connected ? "btn small" : "btn small primary", type: "button", onclick: () => connect(i) }, p.connected ? "Connect again" : "Connect")))));
+  const msg = $("connectmsg");
+  msg.className = s.status === "connected" ? "msg good" : s.status === "failed" ? "msg bad" : "msg";
+  msg.replaceChildren(...(s.status === "waiting" ? [`Waiting for ${s.profile}: check the code is `, h("b", { class: "mono" }, s.code), " and allow it on ", h("a", { href: s.url, target: "_blank", rel: "noopener" }, "MetaDB"), "."]
+    : s.status === "connected" ? [`${s.profile} is connected to MetaDB as ${s.username}.`] : s.error ? [s.error] : []));
+  if (connecting && s.status !== "waiting") { clearInterval(connecting); connecting = null; if (s.status === "connected") { refresh(); if (page === "settings") loadConfig(); } }
+  else if (!connecting && s.status === "waiting") connecting = setInterval(loadConnect, 2000);
+}
+async function connect(i) {
+  if ($("configtext").value !== loaded && !$("configtext").disabled && !confirm("Your unsaved changes to config.toml will be lost. Connect anyway?")) return;
+  const tab = window.open("about:blank", "_blank");  // before the request, or the browser blocks it
+  if (tab) tab.opener = null;
+  try { const s = await post("/api/connect", { profile: i }); if (tab) tab.location = s.url; await loadConnect(); }
+  catch (err) { if (tab) tab.close(); $("connectmsg").className = "msg bad"; $("connectmsg").textContent = err.message; }
 }
 $("save").addEventListener("click", async () => {
   $("savemsg").className = "msg"; $("savemsg").textContent = "Checking…";
@@ -541,8 +570,7 @@ function show() {
   document.querySelectorAll("main section").forEach((s) => { s.hidden = s.dataset.page !== (LIBRARY[page] ? "library" : page); });
   document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   setMenu(false);
-  if (page === "settings") loadConfig();
-  refresh();
+  refresh().then(() => { if (page === "settings") { loadConfig(); loadConnect(); } });  // after it: they need to know if this is signed in
 }
 function setMenu(open) { document.body.classList.toggle("open", open); $("menu").setAttribute("aria-expanded", String(open)); }
 $("menu").addEventListener("click", () => setMenu(!document.body.classList.contains("open")));

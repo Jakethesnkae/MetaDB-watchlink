@@ -21,6 +21,7 @@ from itertools import takewhile
 from urllib.parse import parse_qs, urlparse
 
 import bot
+import link
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "ui.html"), "rb") as f:
@@ -240,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/login"):
             return self.answer(200, PAGE if u.path == "/" else LOGIN, "text/html; charset=utf-8")
         finding = u.path in ("/api/search", "/api/show", "/api/season")
-        if not self.allowed(changes=finding or u.path == "/api/config"):
+        if not self.allowed(changes=finding or u.path in ("/api/config", "/api/connect")):
             return
         if finding:
             try:
@@ -264,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/config":
             with open(bot.CONFIG) as f:
                 return self.answer(200, {"text": f.read()})
+        if u.path == "/api/connect":
+            return self.answer(200, link.state())
         if u.path == "/api/library":
             kind = parse_qs(u.query).get("kind", [""])[0]
             with bot.LOCK:
@@ -291,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
             bot.PENDING["preview"] = u.path == "/api/preview"
             bot.WAKE.set()
             return self.answer(202, {"ok": True})
-        if u.path in ("/api/config", "/api/matches"):
+        if u.path in ("/api/config", "/api/matches", "/api/connect"):
             size = int(self.headers.get("Content-Length") or 0)
             if size > 1048576:
                 return self.answer(400, {"error": "That's too long."})
@@ -300,6 +303,11 @@ class Handler(BaseHTTPRequestHandler):
                 assert isinstance(body, dict)
             except (ValueError, AssertionError):
                 return self.answer(400, {"error": "Malformed JSON."})
+            if u.path == "/api/connect":
+                try:
+                    return self.answer(200, link.start(body.get("profile")))
+                except ValueError as e:
+                    return self.answer(400, {"error": str(e)})
             if u.path == "/api/config":
                 problem = save_config(body["text"]) if isinstance(body.get("text"), str) else "Send {\"text\": \"...\"}."
             else:

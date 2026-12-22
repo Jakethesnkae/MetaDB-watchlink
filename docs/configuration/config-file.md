@@ -43,7 +43,7 @@ import = "all"
 | Setting | Required | What it does |
 | --- | --- | --- |
 | `name` | yes | Any label, shown in the web UI and logs. Changing it later makes Watchlink import that profile again; nothing is doubled on MetaDB |
-| `metadb_api_key` | yes | MetaDB → Settings → API keys. Starts with `mdb_` |
+| `metadb_api_key` | yes | Filled in by **Connect** under Settings in the web UI, or a key from MetaDB → Settings → Imports and apps. Starts with `mdb_` |
 | `import` | no | The first sync: `"all"` (default), `"none"` (only new plays), or a date like `"2025-01-01"` |
 
 ## Sources

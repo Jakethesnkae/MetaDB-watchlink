@@ -608,7 +608,7 @@ def load_config(path):
         if not p.get("name"):
             problems.append("each profile needs a name")
         if not str(p.get("metadb_api_key", "")).startswith("mdb_"):
-            problems.append(f"{name}: metadb_api_key (MetaDB → Settings → API keys; starts with mdb_)")
+            problems.append(f"{name}: metadb_api_key (press Connect under Settings in the web UI, or make one on MetaDB → Settings → Imports and apps; starts with mdb_)")
         imp = str(p.get("import", "all"))
         try:
             if imp not in ("all", "none"):

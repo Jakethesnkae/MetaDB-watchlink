@@ -71,7 +71,7 @@ MetaDB's season lists, episode orders and search results are kept for 6 hours, s
 
 ## Set up the bot (homelab)
 
-1. On MetaDB, open **Settings → API keys** and create a key.
+1. Your MetaDB account: once it runs, press **Connect** under **Settings** in the web UI (needs `ui_password`) and allow it on MetaDB. Or make a key on MetaDB under **Settings → Imports and apps** and paste it into the config.
 2. Get the files and make your config:
 
    ```bash
@@ -100,7 +100,7 @@ The container runs as user `1000:1000`. If `./config` belongs to someone else, s
    ```
 
 2. Set a **Web UI password** and **Apply**.
-3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, fill in your MetaDB API key and your media servers, and **Save**. Syncing starts straight away, no restart needed.
+3. Open the web UI from the container's icon. The dashboard says what's missing: under **Settings**, press **Connect** for your MetaDB account, fill in your media servers, and **Save**. Syncing starts straight away, no restart needed.
 
 Everything lives in `appdata/metadb-watchlink`, owned by `nobody:users` (PUID 99, PGID 100, under Advanced). You can edit `config.toml` there instead: before the first sync the bot picks it up within a few seconds; after that, restart the container (changes saved in the web UI apply straight away).
 
@@ -115,7 +115,7 @@ Open `http://<the machine running the bot>:8091`. It works on a phone too.
 | Matching | What couldn't be placed, one by one: press **Match** and pick the title and episode on MetaDB. Below it, how every title and episode was matched, and its pages on MetaDB, TMDB, TheTVDB and IMDb |
 | History | Every play: logged, not counted or skipped, and why, with a link to the title on MetaDB. Filter and search it |
 | Logs | The bot's last 1,000 log lines |
-| Settings | Edit `config.toml`; it's checked before it's saved |
+| Settings | Connect your MetaDB account, and edit `config.toml`; it's checked before it's saved |
 | About | What it does and how it matches |
 
 Set `ui_password` in `config.toml` to use Sync now, Preview, Matching and Settings; the UI then opens on a login page, and signing in keeps you in for 30 days (changing the password signs everyone out; **Sign out** is at the bottom of the sidebar). Without a password the UI is read-only, and API keys and tokens are never shown either way. The UI is plain HTTP, so keep it on your home network (or behind your reverse proxy with HTTPS). History, the library and pinned matches are kept in `config/events.json`, `config/library.json` and `config/matches.json`. The library fills as plays are logged; to fill it with what was synced before, delete `config/state.json` and the bot imports again (plays already logged don't change).
