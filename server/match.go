@@ -191,8 +191,8 @@ func orderMap(groups []OrderGroup, absolute bool) map[[2]int][2]int {
 // tmdbEpisode: TMDB's (season, episode) for a play. Numbered by a TheTVDB order: that order first, then the air date.
 // Otherwise the air date first, then TheTVDB's aired order (most files are named by Sonarr, which uses it), unless
 // the server said it numbers by TMDB. Numbered by AniDB (every season from 1): the air date. Last, the episode's title,
-// if only one has it (TheTVDB and TMDB can disagree on both the season and the date). ok false: not placed.
-func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, ok bool, err error) {
+// if only one has it (TheTVDB and TMDB can disagree on both the season and the date). by: how it was found; empty if it wasn't.
+func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numbering string) (s, e int, by string, err error) {
 	byDate := func() (int, int, bool, error) {
 		if aired == "" {
 			return 0, 0, false, nil
@@ -223,24 +223,34 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 		s, e, ok := matchTitle(eps, epTitle)
 		return s, e, ok, nil
 	}
-	steps := []func() (int, int, bool, error){byDate, func() (int, int, bool, error) { return byOrder("tvdb-default") }, byTitle}
+	type step struct {
+		by   string
+		find func() (int, int, bool, error)
+	}
+	date, name := step{"date", byDate}, step{"title", byTitle}
+	order := func(o string) step {
+		return step{"tvdb-order", func() (int, int, bool, error) { return byOrder(o) }}
+	}
+	steps := []step{date, order("tvdb-default"), name}
 	switch {
 	case numbering == "anidb":
-		steps = []func() (int, int, bool, error){byDate, byTitle}
+		steps = []step{date, name}
 	case strings.HasPrefix(numbering, "tvdb"):
-		steps = []func() (int, int, bool, error){func() (int, int, bool, error) { return byOrder(numbering) }, byDate, byTitle}
+		steps = []step{order(numbering), date, name}
 	case numbering == "tmdb":
-		steps = []func() (int, int, bool, error){byDate}
+		steps = []step{date}
 		if n, _, _ := facts("tv", t, season, episode, 0); n == 0 && season > 0 { // TMDB doesn't have that number after all
-			steps = append(steps, byTitle)
+			steps = append(steps, name)
 		}
 	}
 	for _, step := range steps {
-		if s, e, ok, err := step(); ok || err != nil {
-			return s, e, ok, err
+		if s, e, ok, err := step.find(); err != nil {
+			return 0, 0, "", err
+		} else if ok {
+			return s, e, step.by, nil
 		}
 	}
-	return 0, 0, false, nil
+	return 0, 0, "", nil
 }
 
 // genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12".

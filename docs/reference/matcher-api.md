@@ -29,12 +29,13 @@ GET  /health                          and how many anime mappings are loaded
 | `aired` | The episode's air date, `YYYY-MM-DD` |
 | `ids` | Any of `tmdb`, `tvdb`, `anidb`, `anilist`, `mal`, `kitsu`, `simkl` |
 | `score` | 0.5 to 10, in halves |
+| `look` | `true`: only say how a play is matched, and save nothing |
 
 ## Answers
 
 | Request | Answer |
 | --- | --- |
-| A play | `{"id": "t87", "progress": 13}` (episodes logged now), or a `note` when it isn't counted |
+| A play | `{"id": "t87", "progress": 13}` (episodes logged now), or a `note` when it isn't counted. `matched` says how: `title_by`, `episode_by`, the TMDB `season` and `episode`, and the title's `tmdb`, `imdb` and `tvdb` IDs |
 | A rating or watchlist entry | `{"id": "m1042", "saved": true}`; `false` when MetaDB kept what it had |
 | An error | `{"error": {"code", "message"}}`, with `Retry-After` on a `429` |
 

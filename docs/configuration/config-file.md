@@ -86,3 +86,4 @@ The web UI never shows keys, tokens or passwords: not on the dashboard, not in H
 | `library.json` | What's been synced, for the Anime, TV shows and Movies pages |
 | `matches.json` | Matches you made by hand |
 | `retry.json` | Plays that couldn't be placed, tried again by themselves |
+| `links.json` | How each title and episode was matched, for the Matching tab |

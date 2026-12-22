@@ -4,7 +4,7 @@ description: Tell Watchlink exactly what a play is, one at a time.
 
 # Matching by hand
 
-The **Matching** tab lists every play Watchlink couldn't place on MetaDB, one row each. Press **Match** and pick what it is. You never have to: Watchlink also tries them again by itself after every update, and once a day.
+The top of the **Matching** tab lists every play Watchlink couldn't place on MetaDB, one row each. Press **Match** and pick what it is. You never have to: Watchlink also tries them again by itself after every update, and once a day.
 
 ## Match an episode
 
@@ -33,6 +33,10 @@ That matches this one episode only. To use the show for everything with that nam
 ## Match a movie
 
 Press **Match**, search if needed, and click the movie.
+
+## Fix a wrong title
+
+Under **How everything is matched** (see [Matching](matching.md#see-how-everything-was-matched)), open the title and press **Wrong title?**. It's used from the next play on.
 
 ## Your matches
 

@@ -33,6 +33,7 @@ EVENTS_FILE = os.path.join(os.path.dirname(STATE), "events.json")
 MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
 LIBRARY_FILE = os.path.join(os.path.dirname(STATE), "library.json")
 RETRY_FILE = os.path.join(os.path.dirname(STATE), "retry.json")
+LINKS_FILE = os.path.join(os.path.dirname(STATE), "links.json")
 VERSION = sources.VERSION
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200
@@ -175,6 +176,76 @@ def forget_failure(sid, play):
     was = (play["label"], iso(play["at"]) if play["at"] else None)
     with LOCK:
         EVENTS[:] = [e for e in EVENTS if not (e["source"] == sid and e["result"] in FAILED and (e["label"], e["watched"]) == was)]
+
+
+# What each title and play was matched to and how, for the web UI's Matching tab: source id -> title -> its plays.
+LINKS = {}
+LINKS_CHANGED = threading.Event()
+BACKLOG = {}  # source id -> plays from before LINKS existed, still to be looked at
+
+
+def link_key(play):
+    return f"{play['media']}:{play.get('name') or play['label']}" + (f":{play.get('year') or ''}" if play["media"] == "movie" else "")
+
+
+def link(sid, play, result, detail, metadb_id, answer):
+    if play.get("kind", "watched") != "watched":
+        return
+    how = (answer or {}).get("matched") or {}
+    with LOCK:
+        t = LINKS.setdefault(sid, {}).setdefault(link_key(play), {"media": play["media"], "name": play.get("name") or play["label"], "plays": {}})
+        t["ids"] = {k.lower(): str(v) for k, v in (play.get("ids") or {}).items() if v} or t.get("ids", {})  # deleted items have none
+        if metadb_id:
+            t.update(id=metadb_id, title=answer.get("title"), year=answer.get("year"), title_by=how.get("title_by"),
+                     links={k: how[k] for k in ("tmdb", "imdb", "tvdb") if how.get(k)})
+        t["plays"].pop(play["label"], None)  # the newest last
+        t["plays"][play["label"]] = {"result": result, "why": detail if result in FAILED else "", "watched": iso(play["at"]) if play["at"] else None, "id": metadb_id,
+                                     "season": how.get("season"), "episode": how.get("episode"), "by": how.get("episode_by")}
+    LINKS_CHANGED.set()
+
+
+def save_links():
+    if not LINKS_CHANGED.is_set():
+        return
+    LINKS_CHANGED.clear()
+    with LOCK:
+        data = json.dumps(LINKS)
+    tmp = LINKS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(data)
+    os.replace(tmp, LINKS_FILE)
+
+
+def load_links():
+    try:
+        with open(LINKS_FILE) as f:
+            LINKS.update(json.load(f))
+    except (FileNotFoundError, ValueError):
+        pass
+
+
+def explain_earlier(cfg, prof, src, sid, since, undated, seconds=120):
+    """Finds out how plays from before LINKS existed are matched, saving nothing on MetaDB: two minutes' worth each
+    sync, the newest first, so new plays never wait long. True once all are done."""
+    if sid not in BACKLOG:
+        log(f"{sid}: looking at how earlier plays are matched, for the Matching tab (once; nothing is sent)")
+        try:
+            found = FETCH[src["type"]](src, since, undated)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log(f"{sid}: can't read the history: {e}")
+            return False
+        BACKLOG[sid] = sorted((p for p in found if p.get("kind", "watched") == "watched"), key=lambda p: p["at"] or EPOCH)
+    left, until = BACKLOG[sid], time.time() + seconds
+    while left and time.time() < until:
+        play = left[-1]
+        if play["label"] not in LINKS.get(sid, {}).get(link_key(play), {}).get("plays", {}):
+            link(sid, play, *send(cfg["watchlink_url"], prof["metadb_api_key"], play, False, look=True))
+        left.pop()
+    if left:
+        log(f"{sid}: {len(left)} earlier play(s) left to look at, next time")
+        return False
+    del BACKLOG[sid]
+    return True
 
 
 class Refused(Exception):
@@ -417,18 +488,21 @@ FETCH = {"plex": plex_plays, "emby": jellyfin_plays, "jellyfin": jellyfin_plays,
 KEPT = {"rating": "MetaDB has a newer rating, or the same score", "watchlist": "already on your watchlist, or you've watched it"}
 
 
-def send(watchlink, key, play, dry_run):
+def send(watchlink, key, play, dry_run, look=False):
     """("logged" | "not_counted" | "rated" | "listed" | "unchanged" | "skipped" | "preview", why, MetaDB id, the server's
-    answer or None)."""
+    answer or None). look: only find out how it's matched; nothing is saved."""
+    say = (lambda msg: None) if look else log
     kind = play.get("kind", "watched")
     match = pinned(play)
     if match and match.get("label"):  # this very episode, as TMDB numbers it: nothing left to work out
         play = {**play, "season": match["season"], "episode": match["episode"], "numbering": "tmdb", "ids": {}, "aired": None, "span": 0}
     ref = match["id"] if match else metadb_ref(play["ids"])
     if ref == "search" and not play.get("name"):
-        log(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
+        say(f"  skipped {play['label']}: the media server has neither an id nor a title for it")
         return "skipped", "the media server has neither an id nor a title for it", None, None
     body = {"season": play["season"], "episode": play["episode"], "span": play.get("span") or 0} if play["media"] == "tv" and kind == "watched" else {}
+    if look:
+        body["look"] = True
     if kind == "rating":
         body["score"] = play["score"]
     if play.get("numbering"):
@@ -460,10 +534,12 @@ def send(watchlink, key, play, dry_run):
                     done = "rated" if kind == "rating" else "listed"
                     log(f"  {play['label']}: " + (f"{done} -> {answer.get('id')}" if answer.get("saved") else f"kept, {KEPT[kind]}"))
                     return ((done, "") if answer.get("saved") else ("unchanged", KEPT[kind])) + (answer.get("id"), answer)
+                if match:
+                    answer.setdefault("matched", {}).update({"title_by": "hand"}, **({"episode_by": "hand"} if match.get("label") else {}))
                 if answer.get("progress") is None:
-                    log(f"  {play['label']}: not counted, {answer.get('note')}")
+                    say(f"  {play['label']}: not counted, {answer.get('note')}")
                     return "not_counted", answer.get("note") or "", answer.get("id"), answer
-                log(f"  logged {play['label']} -> {answer.get('id')}")
+                say(f"  logged {play['label']} -> {answer.get('id')}")
                 return "logged", "" if play["media"] == "movie" else f"episodes watched: {answer['progress']}", answer.get("id"), answer
         except urllib.error.HTTPError as e:
             try:
@@ -478,7 +554,7 @@ def send(watchlink, key, play, dry_run):
             if e.code in (401, 403):
                 raise Refused(msg or f"MetaDB answered {e.code}")
             if e.code in (400, 404, 422):
-                log(f"  skipped {play['label']}: {msg or e.code}")
+                say(f"  skipped {play['label']}: {msg or e.code}")
                 return "skipped", msg or f"the Watchlink server answered {e.code}", None, None
             raise Unreachable(f"the Watchlink server answered {e.code} {msg}")
         except OSError as e:
@@ -619,6 +695,7 @@ def sync_profile(cfg, prof, state, dry_run):
                 result, detail, metadb_id, answer = send(cfg["watchlink_url"], prof["metadb_api_key"], play, dry_run)
                 if not dry_run:
                     note_outcome(sid, play, result)
+                    link(sid, play, result, detail, metadb_id, answer)
                 if i >= len(plays):
                     if result in FAILED:  # still: it's in History already
                         continue
@@ -632,6 +709,12 @@ def sync_profile(cfg, prof, state, dry_run):
                 if not dry_run:
                     state[sid] = st
                     save_state(state)
+            if first:
+                st["linked"] = True
+            elif not dry_run and not st.get("linked"):
+                watched = [w for w in (e["watched"] for e in EVENTS if e["source"] == sid) if w]  # import = "none": as far as History goes
+                since = min([start] + [parse_time(w) - timedelta(seconds=1) for w in watched])
+                st["linked"] = explain_earlier(cfg, prof, plain_src, sid, since, imp == "all")
         except Refused as e:
             log(f"{prof['name']}: MetaDB refused the API key ({e}). Check metadb_api_key.")
             for other in prof["sources"]:
@@ -712,6 +795,7 @@ def run_pass(cfg, state, dry_run):
             STATUS["syncing"] = None
         save_events()
         save_library()
+        save_links()
 
 
 def drop_root():
@@ -754,6 +838,7 @@ def main(argv):
     load_events()
     load_library()
     load_retry()
+    load_links()
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
     sys.modules.setdefault("bot", sys.modules[__name__])  # ui.py's `import bot` must be this module, not a second copy

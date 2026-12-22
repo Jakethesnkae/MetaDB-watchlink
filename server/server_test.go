@@ -172,14 +172,14 @@ func TestTmdbEpisodeByTitle(t *testing.T) { // Ninjago: TheTVDB's season 15 is T
 		{15, 21, "", "Episode 21", "tvdb-default", [3]any{0, 0, false}},      // says nothing
 		{15, 22, "", "", "tvdb-default", [3]any{0, 0, false}},
 	} {
-		s, e, ok, err := tmdbEpisode(&show, "k", c.season, c.episode, c.aired, c.title, c.numbering)
+		s, e, by, err := tmdbEpisode(&show, "k", c.season, c.episode, c.aired, c.title, c.numbering)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !ok {
+		if by == "" {
 			s, e = 0, 0
 		}
-		eq(t, [3]any{s, e, ok}, c.want, fmt.Sprintf("S%02dE%02d %q %q", c.season, c.episode, c.title, c.numbering))
+		eq(t, [3]any{s, e, by != ""}, c.want, fmt.Sprintf("S%02dE%02d %q %q", c.season, c.episode, c.title, c.numbering))
 	}
 }
 
@@ -188,11 +188,11 @@ func TestTmdbEpisodeOrder(t *testing.T) {
 	orders.put(orderKey{777001, "tvdb-default"}, map[[2]int][2]int{{3, 1}: {2, 6}})
 	seasonsCache.put(777001, []Episode{{"2012-05-13", 2, 7, ""}})
 	te := func(s, e int, aired, numbering string) [3]any {
-		a, b, ok, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
+		a, b, by, err := tmdbEpisode(show, "k", s, e, aired, "", numbering)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return [3]any{a, b, ok}
+		return [3]any{a, b, by != ""}
 	}
 	eq(t, te(3, 1, "2012-05-13", "tvdb-default"), [3]any{2, 6, true}, "TheTVDB numbering: its order first")
 	eq(t, te(3, 1, "2012-05-13", ""), [3]any{2, 7, true}, "unknown numbering: the air date first")
@@ -255,6 +255,21 @@ func TestOnlyOnTvdb(t *testing.T) { // TheTVDB: 14 episodes in seasons 1 and 2; 
 		eq(t, watch(e[0], e[1])["note"], any("TheTVDB has this episode but TMDB doesn't, so it isn't counted"), "an extra")
 	}
 	eq(t, logged, "", "nothing sent for them")
+	look := func(p *play) map[string]any {
+		out, err := (&server{}).place("tv", "777002", "k", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out["matched"].(map[string]any)
+	}
+	m := look(&play{season: 2, episode: 7, numbering: "tvdb-default", look: true})
+	eq(t, [4]any{m["title_by"], m["episode_by"], m["season"], m["episode"]}, [4]any{"tmdb", "tvdb-order", 2, 5}, "how it's matched")
+	m = look(&play{season: 2, episode: 3, numbering: "tmdb", look: true})
+	eq(t, [3]any{m["episode_by"], m["season"], m["episode"]}, [3]any{"number", 2, 3}, "kept as numbered")
+	eq(t, logged, "", "looking saves nothing")
+	for ref, want := range map[string]string{"1399": "tmdb", "t87": "metadb", "tvdb-1": "tvdb", "imdb-tt1": "imdb", "anidb-1": "anidb", "search": "name"} {
+		eq(t, titleBy(ref), want, ref)
+	}
 	watch(2, 7)
 	eq(t, strings.Contains(logged, `{"number":17}]`), true, "TheTVDB's S02E07 is TMDB's S02E05: the 17th")
 }

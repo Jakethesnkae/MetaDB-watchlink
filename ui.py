@@ -137,6 +137,17 @@ def unplaced():
     return out
 
 
+def links(source=None, key=None):
+    """What everything was matched to: each title, or with source and key, one title's plays."""
+    with bot.LOCK:
+        if source is not None:
+            return [{"label": label, **p} for label, p in bot.LINKS.get(source, {}).get(key, {}).get("plays", {}).items()][::-1]
+        return sorted(({**{k: v for k, v in t.items() if k != "plays"}, "source": sid, "key": k2, "plays": len(t["plays"]),
+                        "failed": sum(p["result"] in bot.FAILED for p in t["plays"].values()), "poster_path": bot.LIBRARY.get(t.get("id"), {}).get("poster_path"),
+                        "watched": max((p["watched"] or "" for p in t["plays"].values()), default="")}
+                       for sid, titles in bot.LINKS.items() for k2, t in titles.items()), key=lambda t: t["watched"], reverse=True)
+
+
 def save_config(text):
     """Checks the new config.toml the way the bot does at start, and only then puts it in place. None, or what's wrong."""
     tmp = bot.CONFIG + ".new"
@@ -231,6 +242,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(400, {"error": str(e)})
         if u.path == "/api/unplaced":
             return self.answer(200, unplaced())
+        if u.path == "/api/links":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            return self.answer(200, links(q.get("source"), q.get("key")))
         if u.path == "/api/status":
             return self.answer(200, status())
         if u.path == "/api/events":

@@ -147,6 +147,17 @@ class UI(unittest.TestCase):
                              "a show's pin isn't a movie's")
 
 
+    def test_links(self):
+        self.start("pw")
+        play = {"id": "t1", "season": 16, "episode": 1, "by": "title", "why": ""}
+        titles = {"tv:Ninjago": {"media": "tv", "name": "Ninjago", "id": "t1", "title_by": "tvdb", "links": {"tmdb": 5}, "plays": {
+            "Ninjago S15E17": {**play, "result": "logged", "watched": "2024-07-19T00:00:00Z"}, "Ninjago S15E18": {**play, "result": "skipped", "watched": None}}},
+            "movie:Heat:1995": {"media": "movie", "name": "Heat", "plays": {"Heat": {"result": "logged", "watched": "2025-01-01T00:00:00Z"}}}}
+        with mock.patch.dict(bot.LINKS, {"me:plex:x": titles}, clear=True):
+            self.assertEqual([(t["name"], t["plays"], t["failed"]) for t in json.loads(self.call("/api/links", password="pw")[1])], [("Heat", 1, 0), ("Ninjago", 2, 1)], "newest first")
+            self.assertEqual([p["label"] for p in json.loads(self.call("/api/links?source=me:plex:x&key=tv:Ninjago", password="pw")[1])], ["Ninjago S15E18", "Ninjago S15E17"])
+            self.assertEqual(json.loads(self.call("/api/links?source=no&key=no", password="pw")[1]), [])
+
     def test_matching_one_episode(self):
         self.start("pw")
         bot.EVENTS[:] = [{"source": "s", "media": "tv", "label": f"Ninjago S15E{n}", "name": "Ninjago", "result": r}

@@ -29,6 +29,27 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 
 **Anime fallback:** for anime only, when none of them places an episode, AniBridge's hand-checked episode mappings are tried. They're downloaded when Watchlink starts and once a day.
 
+## See how everything was matched
+
+In the web UI, the **Matching** tab has **How everything is matched**: every title you've watched, with
+
+* its name on your server, and the title it became on MetaDB;
+* **how the title was found**: by which ID, by its title and year, by the anime mappings, or by you;
+* **what it's linked to**: its pages on MetaDB, TMDB, TheTVDB and IMDb.
+
+Open one to see each episode: its number on your server, its number on MetaDB, and what paired them.
+
+| How | Meaning |
+| --- | --- |
+| TheTVDB's order | MetaDB's episode order translated TheTVDB's number |
+| Same air date | The TMDB episode that aired that day |
+| Same episode title | The one TMDB episode with that title |
+| AniBridge's anime mappings | The anime fallback |
+| Same number | Nothing else placed it, so your server's own number was used |
+| Matched by you | You picked it |
+
+After an update from a version without this list, Watchlink fills it in by itself. It looks at your earlier plays again, about two minutes' worth at each sync, and sends nothing to MetaDB for it.
+
 ## Common cases
 
 | Case | What happens |

@@ -108,6 +108,14 @@
   .pick:hover, .pick.same { background: var(--panel2); border-color: var(--line); }
   .pick .poster { width: 40px; flex: none; border-radius: 6px; font-size: 16px; }
   .pick b, .pick small { display: block; } .pick small { color: var(--muted); }
+  .link { border-bottom: 1px solid var(--line); } .link:last-child { border-bottom: 0; }
+  .link summary { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; padding: 10px 0; cursor: pointer; list-style: none; }
+  .link summary::-webkit-details-marker { display: none; }
+  .link summary::before { content: "›"; color: var(--muted); width: 10px; font-size: 18px; } .link[open] summary::before { content: "⌄"; }
+  .link .names { flex: 1 1 200px; min-width: 0; } .link .names small { display: block; color: var(--muted); }
+  .link .poster { width: 34px; flex: none; border-radius: 6px; font-size: 14px; }
+  .link .to { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+  .link .body { padding: 0 0 14px 22px; } .link .body p { margin: 0 0 8px; font-size: 13px; }
   .bar { height: 4px; border-radius: 4px; background: var(--panel2); margin-top: 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .head { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
@@ -217,6 +225,12 @@
         <p id="m-msg" class="msg" style="margin-left:0" role="status" aria-live="polite"></p>
         <div id="unplaced"></div>
       </div>
+      <div class="panel">
+        <div class="head"><h2>How everything is matched</h2><span class="pill" id="ln-count"></span><span class="grow"></span>
+          <input id="ln-search" type="search" placeholder="Filter titles" aria-label="Filter matched titles"></div>
+        <p class="muted" style="margin-top:0">The name on your server, what it is on MetaDB, how it was found, and the pages it's linked to. Open one to see each episode.</p>
+        <div id="links"></div>
+      </div>
       <div class="panel"><h2>Your matches <small>used before anything else</small></h2>
         <table><thead><tr><th>On your server</th><th>On MetaDB</th><th></th></tr></thead><tbody id="matchrows"></tbody></table></div>
     </section>
@@ -264,7 +278,7 @@ const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo"
   simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
 const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
-let status = null, filter = "", page = "dashboard", matches = [], unplaced = [];
+let status = null, filter = "", page = "dashboard", matches = [], unplaced = [], links = [];
 
 // Builds elements with their text set safely: titles come from media servers.
 function h(tag, attrs = {}, ...kids) {
@@ -380,8 +394,10 @@ async function loadLibrary() {
 }
 
 async function loadMatches() {
-  [matches, unplaced] = await Promise.all([api("/api/matches"), api("/api/unplaced")]);
+  const was = JSON.stringify(links);
+  [matches, unplaced, links] = await Promise.all([api("/api/matches"), api("/api/unplaced"), api("/api/links")]);
   renderUnplaced();
+  if (!links.length || JSON.stringify(links) !== was) renderLinks();  // unchanged: left alone, so what's open and scrolled to stays
   $("matchrows").replaceChildren(...(matches.length ? matches.map((m) => h("tr", {},
     h("td", {}, m.label || m.name, h("small", { class: "muted" }, m.label ? "" : m.media === "tv" ? " · whole show" : " · movie")),
     h("td", {}, h("a", { href: `${status.metadb_url}/${m.media}/${m.id}`, target: "_blank", rel: "noopener" }, m.id), m.label ? ` season ${m.season}, episode ${m.episode}` : ""),
@@ -393,6 +409,53 @@ function renderUnplaced() {
   $("un-count").textContent = unplaced.length;
   $("unplaced").replaceChildren(...(shown.length ? shown.slice(0, 300).map(eventRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Everything has been placed.")]),
     ...(shown.length > 300 ? [h("div", { class: "empty" }, `The newest 300 of ${shown.length}. Filter to find the rest.`)] : []));
+}
+
+// How each title and episode was matched, and what it's linked to.
+const SITES = { tmdb: "TMDB", tvdb: "TheTVDB", imdb: "IMDb", anidb: "AniDB", anilist: "AniList", mal: "MyAnimeList", myanimelist: "MyAnimeList", kitsu: "Kitsu", simkl: "SIMKL" };
+const TITLE_BY = { name: "its title and year", "anime-sites": "anime ID mappings (AniBridge, animeApi)", metadb: "its MetaDB ID", hand: "your own match" };
+const EPISODE_BY = { "tvdb-order": "TheTVDB's order", date: "Same air date", title: "Same episode title", anibridge: "AniBridge's anime mappings", number: "Same number", hand: "Matched by you" };
+const opened = new Set();
+const out = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
+function sites(t) {
+  const { tmdb, tvdb, imdb } = t.links || {}, tv = t.media === "tv", id = encodeURIComponent;
+  return [out(`${status.metadb_url}/${t.media}/${t.id}`, "MetaDB"),
+    tmdb && out(`https://www.themoviedb.org/${t.media}/${id(tmdb)}`, "TMDB"),
+    tvdb && out(`https://thetvdb.com/dereferrer/${tv ? "series" : "movie"}/${id(tvdb)}`, "TheTVDB"),
+    imdb && out(`https://www.imdb.com/title/${id(imdb)}/`, "IMDb")];
+}
+function linkRow(t) {
+  const key = `${t.source} ${t.key}`, body = h("div", { class: "body" }), url = `/api/links?source=${encodeURIComponent(t.source)}&key=${encodeURIComponent(t.key)}`;
+  return h("details", { class: "link", open: opened.has(key) ? "" : null, ontoggle: async (ev) => {
+    if (!ev.target.open) return opened.delete(key);
+    opened.add(key);
+    try { body.replaceChildren(...linkBody(t, await api(url))); } catch (err) { body.replaceChildren(h("p", { class: "msg bad" }, err.message)); }
+  } }, h("summary", {},
+    h("div", { class: "poster" }, t.poster_path ? h("img", { src: `${status.metadb_url}/img/w342${t.poster_path}`, alt: "", loading: "lazy" }) : (t.name || "?").slice(0, 1)),
+    h("div", { class: "names" }, h("span", {}, t.name, " → ", t.id ? h("b", {}, t.title || t.id, t.year ? ` (${t.year})` : "") : h("span", { class: "err" }, "not found on MetaDB")),
+      h("small", {}, [t.id && t.title_by ? `Found by ${TITLE_BY[t.title_by] || `its ${SITES[t.title_by] || t.title_by} ID`}` : null, SERVERS[t.source.split(":")[1]],
+        t.media === "tv" ? `${t.plays} episode${t.plays === 1 ? "" : "s"}` : "movie", t.failed ? `${t.failed} not placed` : null].filter(Boolean).join(" · "))),
+    t.id ? h("div", { class: "to" }, sites(t)) : null), body);
+}
+function linkBody(t, plays) {
+  const ids = Object.entries(t.ids || {}).map(([k, v]) => `${SITES[k] || k} ${v}`).join(", ");
+  plays.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  return [h("p", { class: "muted" }, ids ? `IDs from your server: ${ids}. ` : "Your server gave no IDs for it. ",
+      status.editable && t.id ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ ...t, label: t.name, id: null, detail: "Pick the right title. It's used from the next play on; what's already on MetaDB stays there." }) }, "Wrong title?") : null),
+    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On your server"), h("th", {}, "On MetaDB"), h("th", {}, "How"))), h("tbody", {}, plays.map((p) => {
+      const failed = p.result === "skipped" || p.result === "not_counted";
+      return h("tr", {}, h("td", {}, t.media === "tv" ? (p.label.match(/S\d+E\d+.*$/) || [p.label])[0] : p.label),
+        h("td", {}, failed ? "–" : t.media === "tv" ? `S${String(p.season).padStart(2, "0")}E${String(p.episode).padStart(2, "0")}` : t.title,
+          p.id && p.id !== t.id ? [" ", out(`${status.metadb_url}/${t.media}/${p.id}`, p.id)] : null),
+        h("td", {}, failed ? [h("span", { class: `badge ${p.result}` }, RESULTS[p.result]), ` ${p.why} `,
+          status.editable ? h("button", { class: "btn small", type: "button", onclick: () => openMatch({ media: t.media, name: t.name, label: p.label, id: p.id, result: p.result, detail: p.why }) }, "Match") : null] : t.media === "tv" ? EPISODE_BY[p.by] || p.by : "Same as the title"));
+    })))];
+}
+function renderLinks() {
+  const q = $("ln-search").value.trim().toLowerCase(), shown = links.filter((t) => `${t.name} ${t.title || ""}`.toLowerCase().includes(q));
+  $("ln-count").textContent = links.length;
+  $("links").replaceChildren(...(shown.length ? shown.slice(0, 200).map(linkRow) : [h("div", { class: "empty" }, q ? "Nothing matches that." : "Nothing yet. It fills in by itself with the next sync.")]),
+    ...(shown.length > 200 ? [h("div", { class: "empty" }, `The newest 200 of ${shown.length}. Filter to find the rest.`)] : []));
 }
 async function saveMatches(next, said) {
   $("m-msg").className = "msg"; $("m-msg").textContent = "Saving…";
@@ -450,7 +513,7 @@ async function choose(match, what) {
   const rest = matches.filter((x) => !(x.media === m.media && (x.label || "") === (m.label || "") && (m.label || x.name === m.name)));
   $("picker").close();
   if (page !== "matches") location.hash = "#matches";
-  await saveMatches([...rest, m], `${m.label || m.name} is ${what}. Sending it now.`);
+  await saveMatches([...rest, m], `${m.label || m.name} is ${what}. ${e.result ? "Sending it now." : "Used from the next play on."}`);
 }
 $("p-form").addEventListener("submit", (ev) => { ev.preventDefault(); searchTitles(); });
 $("p-close").addEventListener("click", () => $("picker").close());
@@ -493,6 +556,7 @@ document.querySelectorAll(".filters .btn").forEach((b) => b.addEventListener("cl
 $("search").addEventListener("input", refresh);
 $("lib-search").addEventListener("input", () => loadLibrary());
 $("un-search").addEventListener("input", renderUnplaced);
+$("ln-search").addEventListener("input", renderLinks);
 for (const [id, path] of [["sync", "/api/sync"], ["preview", "/api/preview"]]) {
   $(id).addEventListener("click", async () => {
     renderSyncing(id);  // straight away: the bot takes a moment to say so
