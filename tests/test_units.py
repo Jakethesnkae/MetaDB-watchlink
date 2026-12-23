@@ -1,5 +1,8 @@
+import os
 import sys
+import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -9,6 +12,44 @@ import bot  # noqa: E402
 
 
 class Units(unittest.TestCase):
+    def test_config_mistakes(self):
+        good = '[[profiles]]\nname = "me"\nmetadb_api_key = "mdb_x "\n[[profiles.sources]]\ntype = "plex"\nurl = "http://p"\ntoken = "t\\n"\n'
+        path = os.path.join(tempfile.mkdtemp(), "config.toml")
+
+        def load(text):
+            with open(path, "w") as f:
+                f.write(text)
+            return bot.load_config(path)
+        cfg = load(good)
+        self.assertEqual((cfg["profiles"][0]["metadb_api_key"], cfg["profiles"][0]["sources"][0]["token"]), ("mdb_x", "t"), "pasted with a space or a line break")
+        self.assertEqual(load(good.replace("[[", "[").replace("]]", "]")), cfg, "single brackets")
+        for wrong, says in (('interval_minutes = "five"\n' + good, "interval_minutes"), ("profiles = 3", "at least one"), ('[[profiles]]\nname = "me"\nmetadb_api_key = "mdb_x"\nsources = ["plex"]', "at least one")):
+            with self.assertRaisesRegex(SystemExit, says):  # shown in the web UI, not a crash
+                load(wrong)
+
+    def test_a_deleted_series(self):
+        def get_json(url, headers, params=None):
+            if url.endswith("/Items/gone"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if not url.endswith("/Items"):
+                return {"Name": "Lost", "ProviderIds": {"Tmdb": "4607"}}
+            return {"Items": [{"Type": "Episode", "SeriesId": s, "SeriesName": s, "IndexNumber": 1, "ParentIndexNumber": 1, "UserData": {"LastPlayedDate": f"2025-02-0{d}T00:00:00Z"}}
+                              for s, d in (("lost", 2), ("gone", 1))]}
+        with mock.patch.object(bot, "get_json", get_json):
+            plays = bot.jellyfin_plays({"url": "http://j", "api_key": "k", "user_id": "u"}, bot.EPOCH, True)
+        self.assertEqual([(p["name"], p["ids"]) for p in plays], [("gone", {}), ("Lost", {"Tmdb": "4607"})])
+
+    def test_a_match_made_just_before_a_restart(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(bot, "MATCHES_FILE", f"{d}/matches.json"), mock.patch.dict(bot.MATCHED):
+            bot.load_matched()  # none made yet
+            season = {"name": "Ninjago", "media": "tv", "id": "t1", "on_season": 15, "numbering": "tmdb"}
+            with open(bot.MATCHES_FILE, "w") as f:
+                f.write(bot.json.dumps([season, {"name": "Heat", "media": "movie", "id": "m1"}]))
+            os.utime(bot.MATCHES_FILE, (1735689600, 1735689600))
+            bot.load_matched()
+            self.assertEqual(bot.MATCHED, {"at": "2025-01-01T00:00:00Z", "seasons": [("2025-01-01T00:00:00Z", season)]})
+
     def test_plex_ids(self):
         self.assertEqual(bot.plex_ids({"Guid": [{"id": "imdb://tt0944947"}, {"id": "tmdb://1399"}, {"id": "tvdb://121361"}]}),
                          {"imdb": "tt0944947", "tmdb": "1399", "tvdb": "121361"})

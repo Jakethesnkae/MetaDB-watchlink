@@ -444,7 +444,7 @@ func main() {
 	}
 	listen := env("LISTEN", "127.0.0.1:"+env("PORT", "8090"))
 	log.Printf("MetaDB Watchlink matcher on %s, MetaDB API at %s", listen, metadbAPI)
-	go refreshMappings(env("MAPPINGS_URL", "https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json"),
+	refreshMappings(env("MAPPINGS_URL", "https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json"),
 		env("ANIMEAPI_URL", "https://animeapi.my.id/animeApi.json"))
 	s := &server{}
 	mux := http.NewServeMux()

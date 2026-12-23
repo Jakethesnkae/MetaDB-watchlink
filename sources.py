@@ -13,6 +13,7 @@ changes (a new score). Trakt isn't here: MetaDB connects to Trakt itself (Settin
 
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -157,7 +158,12 @@ def tracearr(src, since, undated):
             elif r.get("media_type") == "episode" and r.get("season_number") is not None and r.get("episode_number"):
                 sid = r.get("show_media_id")
                 if sid and sid not in shows:
-                    show, _ = call(f"{url}/media/{urllib.parse.quote(sid)}", headers)
+                    try:
+                        show, _ = call(f"{url}/media/{urllib.parse.quote(sid)}", headers)
+                    except urllib.error.HTTPError as e:
+                        if e.code != 404:
+                            raise
+                        show = None  # deleted: found by name, and the rest still comes in
                     shows[sid] = (show or {}).get("data", show) or {}
                 out.append(watched("tv", ids_of(shows.get(sid)), r.get("show_title"), (shows.get(sid) or {}).get("year"), at,
                                    r["season_number"], r["episode_number"]))

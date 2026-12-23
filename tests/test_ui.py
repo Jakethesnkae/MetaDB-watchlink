@@ -36,6 +36,8 @@ class UI(unittest.TestCase):
         self.patches = [mock.patch.object(bot, k, os.path.join(self.dir, v)) for k, v in paths.items()]
         for p in self.patches:
             p.start()
+        self.patches.append(mock.patch.dict(bot.LINKS, clear=True))
+        self.patches[-1].start()
         bot.EVENTS.clear()
         bot.PENDING["preview"] = False
         bot.WAKE.clear()
@@ -174,6 +176,29 @@ class UI(unittest.TestCase):
             self.assertEqual([(t["name"], t["plays"], t["failed"]) for t in json.loads(self.call("/api/links", password="pw")[1])], [("Heat", 1, 0), ("Ninjago", 2, 1)], "newest first")
             self.assertEqual([p["label"] for p in json.loads(self.call("/api/links?source=me:plex:x&key=tv:Ninjago", password="pw")[1])], ["Ninjago S15E18", "Ninjago S15E17"])
             self.assertEqual(json.loads(self.call("/api/links?source=no&key=no", password="pw")[1]), [])
+
+    def test_other_apps_cookies(self):
+        self.start("pw")
+        mine = f"{ui.COOKIE}={ui.session('pw', 9999999999)}"
+        for cookies, code in ((mine, 200), ('ui={"dark": true, "n": 1}; ' + mine, 200), ("a[b]=1; " + mine, 200), (f"x{mine}", 401), (mine[:-1], 401), ("", 401)):
+            req = urllib.request.Request(self.base + "/api/logs", headers={"Cookie": cookies})
+            try:
+                with urllib.request.urlopen(req) as res:
+                    self.assertEqual(res.status, code, cookies)
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, code, cookies)
+
+    def test_more_than_history_holds(self):
+        self.start("pw")
+        sid = "jake:plex:http://plex:32400"
+        play = {"media": "tv", "name": "Big", "year": 2000, "at": None}
+        for n in range(bot.MAX_EVENTS + 5):
+            result = "skipped" if n < 3 else "logged"
+            bot.link(sid, {**play, "ids": {}, "label": f"Big S01E{n}"}, result, "", "t1", {})
+            bot.record(sid, {**play, "label": f"Big S01E{n}"}, result)
+        bot.record(sid, {**play, "label": "Big rated 8"}, "rated")
+        self.assertEqual(json.loads(self.call("/api/status", password="pw")[1])["profiles"][0]["sources"][0]["counts"], {"skipped": 3, "logged": bot.MAX_EVENTS + 2, "rated": 1})
+        self.assertEqual(len(json.loads(self.call("/api/unplaced", password="pw")[1])), 3)
 
     def test_matching_one_episode(self):
         self.start("pw")

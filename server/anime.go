@@ -176,56 +176,54 @@ func loadAnimeAPI(data []byte) (map[string]animeRecord, error) {
 	return index, nil
 }
 
-// refreshMappings fetches AniBridge's mappings and animeApi now and once a day. Until the first fetch, and if one
-// fails, that one isn't used.
+// refreshMappings fetches AniBridge's mappings and animeApi now and once a day. Until the first fetch that one isn't used.
 func refreshMappings(mappingsURL, animeAPIURL string) {
-	fetch := func(url string, load func(io.Reader) (int, error)) (int, error) {
-		res, err := (&http.Client{Timeout: 5 * time.Minute}).Get(url)
+	go keepFetched("AniBridge mappings", mappingsURL, func(r io.Reader) (int, error) {
+		m, err := loadMappings(r)
+		if err == nil {
+			mappings.Store(&m)
+		}
+		return len(m), err
+	})
+	go keepFetched("animeApi", animeAPIURL, func(r io.Reader) (int, error) {
+		data, err := io.ReadAll(r)
 		if err != nil {
 			return 0, err
 		}
-		defer res.Body.Close()
-		if res.StatusCode != 200 {
-			return 0, fmt.Errorf("%s answered %d", url, res.StatusCode)
+		idx, err := loadAnimeAPI(data)
+		if err == nil {
+			animeAPI.Store(&idx)
 		}
-		return load(res.Body)
-	}
-	for mappingsURL != "" || animeAPIURL != "" {
-		if mappingsURL != "" {
-			n, err := fetch(mappingsURL, func(r io.Reader) (int, error) {
-				m, err := loadMappings(r)
-				if err == nil {
-					mappings.Store(&m)
-				}
-				return len(m), err
-			})
-			report("AniBridge mappings", n, err)
+		return len(idx), err
+	})
+}
+
+var retryFetch = 10 * time.Minute // the network may only just be up: a day without them would leave anime unplaced
+
+func keepFetched(what, url string, load func(io.Reader) (int, error)) {
+	for url != "" {
+		n, err := fetchInto(url, load)
+		debug.FreeOSMemory() // the file is parsed and dropped: give the memory back
+		if err != nil {
+			log.Printf("%s: can't fetch them (%v); trying again in %v", what, err, retryFetch)
+			time.Sleep(retryFetch)
+			continue
 		}
-		if animeAPIURL != "" {
-			n, err := fetch(animeAPIURL, func(r io.Reader) (int, error) {
-				data, err := io.ReadAll(r)
-				if err != nil {
-					return 0, err
-				}
-				idx, err := loadAnimeAPI(data)
-				if err == nil {
-					animeAPI.Store(&idx)
-				}
-				return len(idx), err
-			})
-			report("animeApi", n, err)
-		}
-		debug.FreeOSMemory() // the files are parsed and dropped: give the memory back
+		log.Printf("%s: %d entries", what, n)
 		time.Sleep(24 * time.Hour)
 	}
 }
 
-func report(what string, n int, err error) {
+func fetchInto(url string, load func(io.Reader) (int, error)) (int, error) {
+	res, err := (&http.Client{Timeout: 5 * time.Minute}).Get(url)
 	if err != nil {
-		log.Printf("%s: can't fetch them (%v); trying again in a day", what, err)
-	} else {
-		log.Printf("%s: %d entries", what, n)
+		return 0, err
 	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return 0, fmt.Errorf("%s answered %d", url, res.StatusCode)
+	}
+	return load(res.Body)
 }
 
 // span: "5" -> (5, 5), "1-12" -> (1, 12), "13-" -> (13, open).
