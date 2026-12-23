@@ -15,7 +15,6 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from urllib.parse import parse_qs, urlparse
@@ -51,8 +50,13 @@ def status():
     cfg = bot.CURRENT["cfg"]
     with bot.LOCK:
         counts = {}
+        for sid, titles in bot.LINKS.items():  # every play there is; History only has the newest
+            c = counts.setdefault(sid, {})
+            for t in titles.values():
+                for p in t["plays"].values():
+                    c[p["result"]] = c.get(p["result"], 0) + 1
         for e in bot.EVENTS:
-            if e["result"] != "preview":
+            if e["result"] != "preview" and e["label"] not in bot.LINKS.get(e["source"], {}).get(bot.link_key(e), {}).get("plays", {}):  # ratings, watchlist
                 c = counts.setdefault(e["source"], {})
                 c[e["result"]] = c.get(e["result"], 0) + 1
         sources = {k: dict(v) for k, v in bot.STATUS["sources"].items()}
@@ -179,7 +183,12 @@ def unplaced():
             seen.add(key)
             if e["result"] in bot.UNPLACED:
                 out.append(e)
-    return out
+    with bot.LOCK:  # and those History no longer has
+        old = [{"at": p["watched"], "source": sid, "label": label, "media": t["media"], "name": t["name"], "year": t.get("server_year"), "result": p["result"],
+                "detail": p.get("why"), "id": p.get("id"), "watched": p["watched"]}
+               for sid, titles in bot.LINKS.items() for t in titles.values() for label, p in t["plays"].items()
+               if p["result"] in bot.UNPLACED and (sid, t["media"], label, t.get("server_year")) not in seen]
+    return out + sorted(old, key=lambda e: e["at"] or "", reverse=True)
 
 
 def links(source=None, key=None):
@@ -228,9 +237,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def signed_in(self, pw):
         """The session cookie, or the password as Basic auth. A wrong password waits a second, against guessing."""
-        morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
-        expires = (morsel.value if morsel else "").split(".", 1)[0]
-        if expires.isdigit() and int(expires) > time.time() and hmac.compare_digest(morsel.value.encode(), session(pw, int(expires)).encode()):
+        # By hand: Python's SimpleCookie gives up on all of them at one it doesn't like, and a browser also sends those
+        # of every other app on this address, whatever its port.
+        value = next((v for k, _, v in (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";")) if k == COOKIE), "")
+        expires = value.split(".", 1)[0]
+        if re.fullmatch(r"[0-9]{1,12}", expires) and int(expires) > time.time() and hmac.compare_digest(value.encode(), session(pw, int(expires)).encode()):
             return True
         sent = self.headers.get("Authorization", "")
         if not sent.startswith("Basic "):

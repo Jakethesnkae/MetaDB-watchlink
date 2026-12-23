@@ -99,11 +99,15 @@ func sortEpisodes(eps []Episode) {
 	})
 }
 
-// plainFold: lower case letters and digits only, to compare titles.
+// accents: so "Amelie" is "Amélie".
+var accents = strings.NewReplacer("à", "a", "á", "a", "â", "a", "ã", "a", "ä", "a", "å", "a", "ā", "a", "ç", "c", "è", "e", "é", "e", "ê", "e", "ë", "e", "ē", "e",
+	"ì", "i", "í", "i", "î", "i", "ï", "i", "ñ", "n", "ò", "o", "ó", "o", "ô", "o", "õ", "o", "ö", "o", "ø", "o", "ō", "o", "ù", "u", "ú", "u", "û", "u", "ü", "u", "ū", "u")
+
+// plainFold: lower case letters and digits only, of any alphabet and without accents, to compare titles.
 func plainFold(s string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+	for _, r := range accents.Replace(strings.ToLower(s)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(r)
 		}
 	}
@@ -279,8 +283,8 @@ func tmdbEpisode(t *Title, key string, season, episode int, aired, epTitle, numb
 	return 0, 0, "", down
 }
 
-// genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12".
-var genericTitle = regexp.MustCompile(`^(episode|ep|part|chapter)?\d*$`)
+// genericTitle: a title (as plainFold gives it) that says no more than the number: "Episode 5", "Part 2", "12", "第5話".
+var genericTitle = regexp.MustCompile(`^(episode|ep|part|chapter|第)?\d*(話|话|集|회|화)?$`)
 
 // matchTitle: TMDB's (season, episode) for the only episode with that title; a special only if no regular one has it.
 func matchTitle(eps []Episode, name string) (s, e int, ok bool) {

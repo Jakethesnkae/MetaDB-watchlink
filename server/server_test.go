@@ -463,3 +463,34 @@ func TestTvdbNotAnswering(t *testing.T) {
 	s, e, by, err = tmdbEpisode(show, "k", 3, 1, "", "", "tvdb-default")
 	eq(t, []any{s, e, by, err}, []any{2, 6, "tvdb-order", nil}, "asked again once it answers")
 }
+
+func TestPlainFold(t *testing.T) {
+	for a, b := range map[string]string{"Amélie": "amelie", "Pokémon!": "POKEMON", "君の名は。": "君の名は", "Der Untergang": "deruntergang"} {
+		if plainFold(a) != plainFold(b) || plainFold(a) == "" {
+			t.Errorf("%q is %q, %q is %q", a, plainFold(a), b, plainFold(b))
+		}
+	}
+	for name, generic := range map[string]bool{"Episode 5": true, "第5話": true, "12": true, "君の名は": false, "The Final": false} {
+		if genericTitle.MatchString(plainFold(name)) != generic {
+			t.Errorf("genericTitle(%q) should be %v", name, generic)
+		}
+	}
+}
+
+func TestMappingsAreTriedAgain(t *testing.T) {
+	asked, loaded := 0, make(chan bool)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked++; asked == 1 {
+			w.WriteHeader(503)
+		}
+	}))
+	defer fake.Close()
+	defer func(d time.Duration) { retryFetch = d }(retryFetch)
+	retryFetch = time.Millisecond
+	go keepFetched("test", fake.URL, func(io.Reader) (int, error) { loaded <- true; return 1, nil })
+	select {
+	case <-loaded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not tried again")
+	}
+}

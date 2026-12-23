@@ -348,6 +348,13 @@ def load_matches():
         return []
 
 
+def load_matched():
+    """After a restart: a match made just before it still counts as new, until a sync has used it."""
+    if os.path.exists(MATCHES_FILE):
+        at = iso(datetime.fromtimestamp(os.path.getmtime(MATCHES_FILE), timezone.utc))
+        MATCHED.update(at=at, seasons=[(at, m) for m in load_matches() if "on_season" in m])
+
+
 def pinned(play, matches=None):
     """The match made for this episode, else for its season or show (only how it's numbered), else for its title, or None."""
     key = plain(play.get("name"))
@@ -507,7 +514,12 @@ def jellyfin_plays(src, since, undated):
 
     def series_ids(sid):
         if sid not in series:
-            series[sid] = get_json(f"{url}/Users/{uid}/Items/{sid}", headers)
+            try:
+                series[sid] = get_json(f"{url}/Users/{uid}/Items/{sid}", headers)
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                series[sid] = {}  # deleted: its episodes are found by name, and don't hold up the others
         return series[sid]
 
     plays, dateless, start = [], [], 0
@@ -653,6 +665,19 @@ def load_config(path):
     with open(path, "rb") as f:
         cfg = expand(tomllib.load(f))
     problems = []
+    tables = lambda v: [x for x in ([v] if isinstance(v, dict) else v if isinstance(v, list) else []) if isinstance(x, dict)]  # noqa: E731  [profiles] for [[profiles]] is fine too
+    if "profiles" in cfg:
+        cfg["profiles"] = tables(cfg["profiles"])
+    for p in cfg.get("profiles", []):
+        if "sources" in p:
+            p["sources"] = tables(p["sources"])
+        for t in (p, *p.get("sources", [])):
+            t.update({k: v.strip() for k, v in t.items() if isinstance(v, str) and re.search("key|token", k)})  # pasted with a space or a line break
+    for k in ("interval_minutes", "ui_port"):
+        try:
+            int(cfg.get(k, 1))
+        except (TypeError, ValueError):
+            problems.append(f"{k}: a number, like {k} = {5 if k == 'interval_minutes' else 8091}")
     if cfg.get("watchlink_url") and not str(cfg["watchlink_url"]).startswith(("http://", "https://")):
         problems.append("watchlink_url: leave it out (the matcher runs here), or a matcher's address like http://host:8090")
     for p in cfg.get("profiles") or problems.append("add at least one [[profiles]]") or []:
@@ -937,6 +962,7 @@ def main(argv):
     load_library()
     load_retry()
     load_links()
+    load_matched()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # an update stops the container: leave through run_pass's finally, which saves
     if "--once" in argv:
         return run_pass(cfg, state, "--dry-run" in argv or bool(cfg.get("dry_run")))
