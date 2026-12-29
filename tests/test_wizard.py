@@ -48,8 +48,13 @@ class Wizard(unittest.TestCase):
         self.assertEqual(self.post("/api/setup/plex", {})[0], 403, "nothing else works before there's a password")
         self.assertEqual(self.post("/api/setup/password", {"password": "longpassword"}, "text/plain")[0], 403, "not from another website's page")
         self.assertEqual(self.post("/api/setup/password", {"password": "short"})[0], 400)
-        code, cookie = self.post("/api/setup/password", {"password": 'long"pass\\word'})
-        self.assertEqual((code, ui.password()), (200, 'long"pass\\word'))
+        mine = 'long"$HOME\\wörd'
+        code, cookie = self.post("/api/setup/password", {"password": mine})
+        self.assertEqual(code, 200)
+        self.assertNotIn(mine[5:], link.raw_config()[0], "only kept scrambled")
+        self.assertRegex(ui.password(), "^scrypt:")
+        self.assertEqual(self.post("/api/login", {"password": mine})[0], 200)
+        self.assertEqual(self.post("/api/login", {"password": ui.password()})[0], 401, "what's in the file isn't the password")
         self.assertEqual(self.post("/api/setup/password", {"password": "anotherone"})[0], 403, "only the first visitor")
         self.assertEqual(self.post("/api/setup/again", {})[0], 401)
         self.assertEqual(self.post("/api/setup/again", {}, cookie=cookie.split(";")[0])[0], 200)
@@ -75,6 +80,26 @@ class Wizard(unittest.TestCase):
         got = tomllib.loads(wizard.with_source(text, PLEX))["profiles"]
         self.assertEqual(got, [{"name": "a", "sources": [{"type": "anilist", "user": "me"}, PLEX]}, {"name": "b"}])
         self.assertEqual(tomllib.loads(wizard.with_source('[[profiles]]\nname = "a"', PLEX))["profiles"][0]["sources"], [PLEX])
+
+    def test_kept_as_typed(self):
+        self.assertTrue(wizard.is_password("typed by hand", "typed by hand"))
+        self.assertFalse(wizard.is_password("Typed by hand", "typed by hand"))
+        self.assertNotEqual(wizard.scrambled("same"), wizard.scrambled("same"))
+
+    def test_connect_a_tracker(self):
+        text = '[[profiles]]\nname = "a"\n[[profiles]]\nname = "b"\n\n  [[ profiles.sources ]]\n  type = "simkl"\n  client_id = "old"\n  access_token = "old"\n  ratings = false\n\n# mine\n'
+        link.write(text)
+        new = {"type": "simkl", "client_id": "c", "access_token": "t"}
+        with mock.patch.object(bot.sources, "connect", lambda service: new), mock.patch.dict(os.environ, {"PUID": ""}), mock.patch("builtins.print") as said:
+            for who in ("b", "a"):
+                with mock.patch("builtins.input", lambda _: who):
+                    bot.connect("simkl")
+            with mock.patch("builtins.input", lambda _: "nobody"), self.assertRaises(SystemExit):
+                bot.connect("simkl")
+        text, cfg = link.raw_config()
+        self.assertEqual(cfg["profiles"], [{"name": "a", "sources": [new]}, {"name": "b", "sources": [{**new, "ratings": False}]}])
+        self.assertIn("# mine", text)
+        self.assertNotIn("'t'", str(said.mock_calls), "the key isn't shown")
 
     def test_plex_address(self):
         conns = [{"address": "10.0.0.5", "port": 32400, "local": True, "uri": "https://a.plex.direct:32400"}, {"address": "1.2.3.4", "port": 32400, "local": False, "uri": "https://b.plex.direct:32400"},

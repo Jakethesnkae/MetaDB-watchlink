@@ -250,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             given = base64.b64decode(sent[6:]).decode().split(":", 1)[1]
         except (ValueError, IndexError):
             given = ""
-        if hmac.compare_digest(given.encode(), pw.encode()):
+        if wizard.is_password(given, pw):
             return True
         time.sleep(1)
         return False
@@ -276,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             given = None
         if not pw:
             return self.answer(400, {"error": "No password is set: the web UI is open, read-only."})
-        if not isinstance(given, str) or not hmac.compare_digest(given.encode(), pw.encode()):
+        if not isinstance(given, str) or not wizard.is_password(given, pw):
             time.sleep(1)
             return self.answer(401, {"error": "That password isn't right."})
         self.sign_in(pw)
@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             problem = wizard.choose_password(given)
         except (OSError, ValueError) as e:
             problem = f"config.toml couldn't be changed: {e}"
-        return self.answer(400, {"error": problem}) if problem else self.sign_in(given)
+        return self.answer(400, {"error": problem}) if problem else self.sign_in(password())
 
     # Setup's steps (wizard.py). Each answers with where setup is now, or raises ValueError with what's wrong.
     def _plex(body):

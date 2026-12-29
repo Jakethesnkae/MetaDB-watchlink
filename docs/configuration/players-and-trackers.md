@@ -43,7 +43,7 @@ SIMKL, TMDB and Stremio need you to sign in. Run this on the machine with the co
 docker exec -it metadb-watchlink python bot.py connect simkl     # or tmdb, or stremio
 ```
 
-It prints the lines to paste into your config.
+It saves the sign-in in your config. Restart the container afterwards. To sign in again later, run it again.
 
 * **SIMKL:** asks for your client ID, then shows a code to enter at simkl.com/pin.
 * **TMDB:** asks for your API Read Access Token (themoviedb.org → Settings → API), then a link to approve.

@@ -24,7 +24,7 @@ ui_password = ""
 | --- | --- | --- |
 | `interval_minutes` | `5` | How often to check for new plays after the first import |
 | `dry_run` | `false` | `true`: only show what would be sent, and send nothing |
-| `ui_password` | empty | The web UI's login password. Empty: the web UI is read-only. Can also come from `WATCHLINK_UI_PASSWORD` |
+| `ui_password` | empty | The web UI's login password. One chosen in the web UI is kept scrambled (`scrypt:…`); to change it, type a new one in its place. Empty: the web UI is read-only. Can also come from `WATCHLINK_UI_PASSWORD` |
 | `ui_port` | `8091` | The web UI's port inside the container. Needs a restart |
 | `metadb_url` | `https://metadb.net` | Where MetaDB is. Plays are saved through its API there |
 | `watchlink_url` | empty | Only to use a matcher running somewhere else. Leave it out |

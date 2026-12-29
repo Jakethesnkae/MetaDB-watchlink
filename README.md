@@ -171,7 +171,7 @@ Everything comes into MetaDB; nothing is written back to these services. `config
 | PublicMetaDB | history, watchlist | `api_key` (`pm-…`) |
 | FlickList | history, ratings, watchlist | `api_key` with the read scope (`fs_live_…`) |
 
-`connect` signs in once and prints the lines to paste into the config: run it as `docker exec -it metadb-watchlink python bot.py connect simkl`. Passwords are never stored (Stremio's is swapped for its key; Kodi's web server login is the exception, so use `${KODI_PASSWORD}`).
+`connect` signs in once and saves it in your config: run `docker exec -it metadb-watchlink python bot.py connect simkl`, then restart the container. Passwords are never stored (Stremio's is swapped for its key; Kodi's web server login is the exception, so use `${KODI_PASSWORD}`).
 
 - **Anime trackers** (AniList, MyAnimeList, Kitsu) keep "episodes watched" per season entry. Watchlink sends that as the entry's episode, and the matcher places it on TMDB through AniBridge's mappings, like an AniDB-numbered file. They don't date each episode, so the entry's last change is used.
 - **Ratings:** the newer one wins. A rating you make on MetaDB after the tracker's is kept. A score a service doesn't date (Kodi, anime trackers) is sent once, and again when you change it. MetaDB's API dates a rating, and a watchlist entry, when it's saved: imported ones show today's date on MetaDB, unlike plays, which keep theirs.
