@@ -1,5 +1,5 @@
 # The bot (Python) and its matcher (/app/watchlink-server, Go), which the bot starts on 127.0.0.1 inside the container.
-FROM golang:1.24 AS server
+FROM golang:1.27 AS server
 WORKDIR /src
 COPY server/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /watchlink-server .
