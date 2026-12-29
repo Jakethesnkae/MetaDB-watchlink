@@ -18,7 +18,7 @@ import bot  # noqa: E402
 import ui  # noqa: E402
 
 CONFIG = """watchlink_url = "https://watchlink.example"
-{password}
+{top}
 [[profiles]]
 name = "jake"
 metadb_api_key = "mdb_secretkey"
@@ -48,9 +48,9 @@ class UI(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
 
-    def start(self, password=""):
+    def start(self, login=""):
         with open(bot.CONFIG, "w") as f:
-            f.write(CONFIG.format(password=f'ui_password = "{password}"' if password else ""))
+            f.write(CONFIG.format(top=f'ui_password = "{login}"' if login else ""))
         bot.CURRENT["cfg"] = cfg = bot.load_config(bot.CONFIG)
         with mock.patch.object(bot, "log"):
             self.httpd = ui.start({**cfg, "ui_port": 0})
@@ -130,7 +130,7 @@ class UI(unittest.TestCase):
         self.assertEqual(self.call("/api/config", {"text": "this isn't toml ["}, password="pw")[0], 400)
         with open(bot.CONFIG) as f:
             self.assertIn("mdb_secretkey", f.read(), "a bad config never replaces the good one")
-        good = CONFIG.format(password='ui_password = "pw"\ninterval_minutes = 9')
+        good = CONFIG.format(top='ui_password = "pw"\ninterval_minutes = 9')
         self.assertEqual(self.call("/api/config", {"text": good}, password="pw")[0], 200)
         self.assertEqual(bot.CURRENT["cfg"]["interval_minutes"], 9, "applies from the next sync")
 

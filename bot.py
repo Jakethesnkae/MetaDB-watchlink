@@ -950,9 +950,27 @@ def first_config():
         return f"{CONFIG} isn't valid TOML: {e}"
 
 
+def connect(service):
+    """Signs in to a tracker and puts it in config.toml, in place of an earlier sign-in to the same one."""
+    sys.modules.setdefault("bot", sys.modules[__name__])
+    import link
+    import wizard
+    drop_root()  # so config.toml stays the bot's own
+    first_config()
+    names = [p["name"] for p in link.profiles()]
+    if not names:
+        raise SystemExit(f"Add a [[profiles]] with a name to {CONFIG} first.")
+    who = names[0] if len(names) == 1 else input(f"Whose is it? ({', '.join(names)}): ").strip()
+    if who not in names:
+        raise SystemExit(f"There's no profile called {who!r} in {CONFIG}.")
+    source = sources.connect(service)
+    link.write(wizard.with_source(link.raw_config()[0], source, names.index(who)))
+    print(f"Saved in {CONFIG}. Restart Watchlink to start syncing it.")
+
+
 def main(argv):
     if argv[:1] == ["connect"]:
-        return sources.connect(argv[1] if len(argv) > 1 else "")
+        return connect(argv[1] if len(argv) > 1 else "")
     drop_root()
     cfg = first_config()
     if isinstance(cfg, str) and "--once" in argv:

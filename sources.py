@@ -518,7 +518,7 @@ NEEDS = {
 }
 
 
-# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio` prints what to put in config.toml ----------
+# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio` ; bot.py puts what it returns in config.toml ----------
 
 
 def connect(service):
@@ -532,18 +532,18 @@ def connect(service):
             time.sleep(int(pin.get("interval") or 5))
             res, _ = call(f"{URLS['simkl']}/oauth/pin/{pin['user_code']}", params={"client_id": cid})
             if (res or {}).get("access_token"):
-                return print(f'\n  type = "simkl"\n  client_id = "{cid}"\n  access_token = "{res["access_token"]}"')
+                return {"type": "simkl", "client_id": cid, "access_token": res["access_token"]}
         raise SystemExit("The code expired before it was entered.")
     if service == "tmdb":
         read = getpass.getpass("TMDB API Read Access Token (themoviedb.org → Settings → API): ").strip()
         req, _ = call(f"{URLS['tmdb']}/4/auth/request_token", {"Authorization": f"Bearer {read}"}, body={})
         input(f"Open https://www.themoviedb.org/auth/access?request_token={req['request_token']} , approve, then press Enter.")
         res, _ = call(f"{URLS['tmdb']}/4/auth/access_token", {"Authorization": f"Bearer {read}"}, body={"request_token": req["request_token"]})
-        return print(f'\n  type = "tmdb"\n  account_id = "{res["account_id"]}"\n  access_token = "{res["access_token"]}"')
+        return {"type": "tmdb", "account_id": res["account_id"], "access_token": res["access_token"]}
     if service == "stremio":
         email = input("Stremio email: ").strip()
         res, _ = call("https://api.strem.io/api/login", body={"type": "Login", "email": email, "password": getpass.getpass("Stremio password (not stored): "), "facebook": False})
         if not (res or {}).get("result", {}).get("authKey"):
             raise SystemExit(f"Stremio refused: {(res or {}).get('error')}")
-        return print(f'\n  type = "stremio"\n  auth_key = "{res["result"]["authKey"]}"')
+        return {"type": "stremio", "auth_key": res["result"]["authKey"]}
     raise SystemExit("connect: simkl, tmdb or stremio")

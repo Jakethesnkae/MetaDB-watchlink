@@ -47,9 +47,14 @@ def quoted(v):
     return json.dumps(str(v), ensure_ascii=False)
 
 
+def squeezed(line):
+    """A line of config.toml without its spaces, to see what it starts."""
+    return "".join(line.split())
+
+
 def profile_lines(lines, index):
     """Where the index-th profile starts, and where the next one does (or the file ends)."""
-    heads = [i for i, line in enumerate(lines) if re.match(r"\s*\[\[\s*profiles\s*\]\]", line)] + [len(lines)]
+    heads = [i for i, line in enumerate(lines) if squeezed(line).startswith("[[profiles]]")] + [len(lines)]
     if not 0 <= index < len(heads) - 1:
         raise ValueError("that profile isn't in config.toml")
     return heads[index], heads[index + 1]

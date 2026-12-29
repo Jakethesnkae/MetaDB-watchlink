@@ -2,7 +2,10 @@
 server, choose what to import. The media server is kept in memory until the last step, which writes it to config.toml:
 syncing starts as soon as the config is valid, so not before the import choice."""
 
+import hashlib
+import hmac
 import json
+import os
 import re
 import threading
 import time
@@ -59,11 +62,24 @@ def claimable():
         return False
 
 
+def scrambled(pw, salt=None):
+    """The password as it's kept in config.toml: enough to check it, not to read it. No $, which would be read as a
+    setting from the environment."""
+    salt = salt or os.urandom(16).hex()
+    return f"scrypt:{salt}:{hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1, dklen=32).hex()}"
+
+
+def is_password(given, kept):
+    """Whether it's the web UI's password: kept scrambled, or as typed into config.toml or the environment by hand."""
+    known = re.fullmatch(r"scrypt:([0-9a-f]{32}):[0-9a-f]{64}", kept)
+    return hmac.compare_digest((scrambled(given, known[1]) if known else given).encode(), kept.encode())
+
+
 def choose_password(pw):
     """Saves the web UI password. None, or what's wrong."""
-    if not isinstance(pw, str) or not 8 <= len(pw) <= 200 or not pw.isprintable() or "$" in pw:
-        return "Use 8 to 200 characters, without a $."  # $ would be read as a setting from the environment
-    link.write(link.with_value(link.raw_config()[0], None, "ui_password", pw))
+    if not isinstance(pw, str) or not 8 <= len(pw) <= 200 or not pw.isprintable():
+        return "Use 8 to 200 characters."
+    link.write(link.with_value(link.raw_config()[0], None, "ui_password", scrambled(pw)))
     return None
 
 
@@ -162,15 +178,20 @@ def sign_in(kind, url, user, password):
 # ---------- The end ----------
 
 
-def with_source(text, source):
-    """config.toml with this media server in the first profile: in place of the starter's blank one, else added."""
+def with_source(text, source, index=0):
+    """config.toml with this source in a profile (the first): in place of the starter's blank media server or, when
+    signing in again, of the same tracker; else added."""
     lines = text.splitlines(keepends=True)
-    start, end = link.profile_lines(lines, 0)
+    start, end = link.profile_lines(lines, index)
     block = ["  [[profiles.sources]]\n"] + [f"  {k} = {link.quoted(v)}\n" for k, v in source.items()]
-    heads = [i for i in range(start + 1, end) if re.match(r"\s*\[\[\s*profiles\.sources\s*\]\]", lines[i])]
-    for i, s in zip(heads, tomllib.loads(text)["profiles"][0].get("sources") or []):
-        if s.get("type") in bot.SERVERS and not s.get("token") and not s.get("api_key"):
-            stop = next((j for j in range(i + 1, end) if re.match(r"\s*(\[|$)", lines[j])), end)
+    heads = [i for i in range(start + 1, end) if link.squeezed(lines[i]).startswith("[[profiles.sources]]")]
+    for i, s in zip(heads, tomllib.loads(text)["profiles"][index].get("sources") or []):
+        blank = s.get("type") in bot.SERVERS and not s.get("token") and not s.get("api_key")
+        again = s.get("type") == source["type"] and s["type"] not in bot.SERVERS
+        if again:
+            block = block[:1] + [f"  {k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in {**s, **source}.items()]
+        if blank or again:
+            stop = next((j for j in range(i + 1, end) if link.squeezed(lines[j])[:1] in ("", "[")), end)
             return "".join(lines[:i] + block + lines[stop:])
     if lines and not lines[end - 1].endswith("\n"):
         lines[end - 1] += "\n"
