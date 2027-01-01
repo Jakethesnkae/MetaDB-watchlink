@@ -178,6 +178,8 @@ docker compose pull && docker compose up -d     # Compose
 
 With `docker run`: `docker pull` the image, remove the container, and start it again with the same command. Your config and history stay in `/config`.
 
+Releases are signed. To check one before you update, see [Signed releases](https://github.com/Jakethesnkae/MetaDB-watchlink#signed-releases).
+
 ## Troubleshooting
 
 **The web UI doesn't load**

@@ -210,7 +210,17 @@ MIT. See [LICENSE](LICENSE).
 python -m unittest discover -s tests       # the bot's, the web UI's and end to end
 ```
 
-The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the bot start it, and runs the bot against fake Plex and Jellyfin servers through it into a fake MetaDB API that logs plays as MetaDB does, with fake mapping files. CI runs both. Each change on `main` goes to `ghcr.io/jakethesnkae/metadb-watchlink:edge` right away, and to `:latest`, the one people run, once a night (or at once: **Actions → CI → Run workflow**).
+The end-to-end test builds the matcher (or uses `WATCHLINK_SERVER_BIN`), has the bot start it, and runs the bot against fake Plex and Jellyfin servers through it into a fake MetaDB API that logs plays as MetaDB does, with fake mapping files. CI runs both. Each change on `main` goes to `ghcr.io/jakethesnkae/metadb-watchlink:edge` right away, and to `:latest`, the one people run, once a night (or at once: **Actions → CI → Run workflow**), if it's signed.
+
+## Signed releases
+
+Every release is signed with a key that isn't on GitHub, so someone who gets into the GitHub account can't make one that passes this check. Docker and Unraid don't check it by themselves. To do it, install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), keep your own copy of [`cosign.pub`](cosign.pub) (a changed one in this repository would prove nothing), and run this before updating:
+
+```bash
+cosign verify --key cosign.pub ghcr.io/jakethesnkae/metadb-watchlink:latest
+```
+
+**Making a release** (the owner): run `./sign.sh` after a change on `main` has been built. It signs the newest `:edge` image, which becomes `:latest` that night. An unsigned one never does.
 
 ## Not yet
 

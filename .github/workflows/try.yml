@@ -1,0 +1,30 @@
+name: Try signing
+on: push
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    services: { registry: { image: "registry:2", ports: ["5000:5000"] } }
+    env: { COSIGN_PASSWORD: throwaway, COSIGN_YES: "true" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: docker/setup-buildx-action@v4
+        with: { driver-opts: network=host }
+      - run: |
+          export HOME=$RUNNER_TEMP/h; mkdir -p $HOME
+          new() { echo "$1" > f; printf 'FROM scratch\nCOPY f /\n' > D; docker buildx build -q -f D --platform linux/amd64,linux/arm64 --push -t localhost:5000/w:edge .; }
+          new one
+          sed -i 's#^IMAGE=.*#IMAGE=localhost:5000/w#' sign.sh
+          python3 -c "
+          import yaml; s=[x for x in yaml.safe_load(open('.github/workflows/ci.yml'))['jobs']['release']['steps'] if 'if it' in x.get('name','')][0]['run']; open('release.sh','w').write(s)"
+          export IMAGE=localhost:5000/w
+          latest() { docker buildx imagetools inspect $IMAGE:latest --format '{{.Manifest.Digest}}' 2>/dev/null || echo none; }
+          edge() { docker buildx imagetools inspect $IMAGE:edge --format '{{.Manifest.Digest}}'; }
+          ./sign.sh; cp $HOME/.watchlink/cosign.pub .; ls -l $HOME/.watchlink
+          echo "--- unsigned"; bash -e release.sh; test "$(latest)" = none
+          echo "--- signed"; ./sign.sh; bash -e release.sh; test "$(latest)" = "$(edge)"; was=$(latest)
+          cosign verify --key cosign.pub $IMAGE:latest
+          echo "--- a newer one nobody signed"; new two; bash -e release.sh; test "$(latest)" = "$was"; test "$(edge)" != "$was"
+          echo "--- signed with someone else's key"; export HOME=$RUNNER_TEMP/other; mkdir -p $HOME; ./sign.sh; ./sign.sh; bash -e release.sh; test "$(latest)" = "$was"
+          echo ALL GOOD
