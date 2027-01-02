@@ -1,4 +1,4 @@
-"""Watchlink's other sources: players and monitors (Tofa, Tautulli, Tracearr, Kodi, Stremio) and trackers (SIMKL, AniList,
+"""Watchlink's other sources: players and monitors (Tofa, Tautulli, Tracearr, Kodi, Stremio, Nuvio) and trackers (SIMKL, AniList,
 MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob, PunchPlay). Each reads what's new since `since` and returns items for
 bot.py to send, oldest first:
 
@@ -25,7 +25,7 @@ PAGE = 200
 URLS = {"simkl": "https://api.simkl.com", "anilist": "https://graphql.anilist.co", "myanimelist": "https://api.myanimelist.net/v2",
         "kitsu": "https://kitsu.app/api/edge", "mdblist": "https://api.mdblist.com", "tmdb": "https://api.themoviedb.org",
         "publicmetadb": "https://publicmetadb.com", "flicklist": "https://flicklist.tv/api/v3",
-        "punchplay": "https://punchplay.tv/api/platform/v1"}
+        "punchplay": "https://punchplay.tv/api/platform/v1", "nuvio": "https://api.nuvio.tv"}
 
 
 def call(url, headers=None, params=None, body=None, method=None):
@@ -627,14 +627,14 @@ def scrob(src, since, undated):
     return [i for i in newer(out, since) if i["at"] or undated]
 
 
-# ---------- PunchPlay ----------
+# ---------- Sign-ins that change (PunchPlay, Nuvio) ----------
 
 
-TOKENS_FILE = None  # bot.py: next to state.json. PunchPlay swaps its sign-in for a new one every hour, so config.toml can't hold it.
+TOKENS_FILE = None  # bot.py: next to state.json. Each refresh gives a new sign-in, so config.toml can't hold it.
 ACCESS = {}  # the sign-in in config.toml → (access token, when it runs out)
 
 
-def punchplay_token(src):
+def access_token(src, service, name, refresh):
     """An access token that works now. Each refresh replaces the last one for good, so it's saved before it's used."""
     first, now = src["refresh_token"], datetime.now(timezone.utc).timestamp()
     if ACCESS.get(first, ("", 0))[1] > now + 60:
@@ -646,10 +646,10 @@ def punchplay_token(src):
         saved = {}
     key = hashlib.sha256(first.encode()).hexdigest()
     try:
-        res, _ = call(URLS["punchplay"] + "/auth/refresh", body={"client_id": src["client_id"], "refresh_token": saved.get(key, first)})
+        res = refresh(saved.get(key, first))
     except urllib.error.HTTPError as e:
         if e.code in (400, 401):
-            raise RuntimeError("PunchPlay's sign-in ran out. Sign in again: python bot.py connect punchplay") from None
+            raise RuntimeError(f"{name}'s sign-in ran out. Sign in again: python bot.py connect {service}") from None
         raise
     with open(os.open(TOKENS_FILE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         json.dump({**saved, key: res["refresh_token"]}, f)
@@ -658,8 +658,12 @@ def punchplay_token(src):
     return ACCESS[first][0]
 
 
+# ---------- PunchPlay ----------
+
+
 def punchplay(src, since, undated):
-    base, headers, out = URLS["punchplay"] + "/me", {"Authorization": f"Bearer {punchplay_token(src)}"}, []
+    token = access_token(src, "punchplay", "PunchPlay", lambda t: call(URLS["punchplay"] + "/auth/refresh", body={"client_id": src["client_id"], "refresh_token": t})[0])
+    base, headers, out = URLS["punchplay"] + "/me", {"Authorization": f"Bearer {token}"}, []
     params = {"limit": 100}
     while True:
         res, _ = call(base + "/history", headers, params)
@@ -697,9 +701,44 @@ def punchplay(src, since, undated):
     return [i for i in newer(out, since) if i["at"] or undated]
 
 
+# ---------- Nuvio ----------
+
+
+NUVIO_KEY = {"apikey": "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"}  # public: the one nuvio.tv/docs/server-api gives every app
+
+
+def nuvio(src, since, undated):
+    token = access_token(src, "nuvio", "Nuvio", lambda t: call(f"{URLS['nuvio']}/auth/v1/token?grant_type=refresh_token", NUVIO_KEY, body={"refresh_token": t})[0])
+
+    def pages(name, size, paging):
+        page = 0
+        while True:
+            rows, _ = call(f"{URLS['nuvio']}/rest/v1/rpc/{name}", {**NUVIO_KEY, "Authorization": f"Bearer {token}"}, body={"p_profile_id": int(src.get("profile") or 1), **paging(page)})
+            yield from rows or []
+            if len(rows or []) < size:
+                return
+            page += 1
+
+    def ms(v):
+        return when(int(v or 0) // 1000)
+
+    kinds, out = {"movie": "movie", "series": "tv", "show": "tv"}, []
+    for w in pages("sync_pull_watched_items", 500, lambda n: {"p_page": n + 1, "p_page_size": 500}):
+        media, ids, at = kinds.get(w.get("content_type")), stremio_ids(w.get("content_id")), ms(w.get("watched_at"))
+        name = re.sub(r"(^|\s+-\s+)S\d+E\d+$", "", w.get("title") or "") or None
+        if media == "movie":
+            out.append(watched("movie", ids, name, None, at))
+        elif media == "tv" and w.get("episode") and (w.get("season") is not None or "kitsu" in ids):  # a row without one marks the whole show
+            out.append(watched("tv", ids, name, None, at, 1, w["episode"], "anidb") if "kitsu" in ids else watched("tv", ids, name, None, at, w["season"], w["episode"]))
+    for i in pages("sync_pull_library", 500, lambda n: {"p_limit": 500, "p_offset": n * 500}):
+        if kinds.get(i.get("content_type")) and (i.get("status") or "plantowatch").lower() == "plantowatch":
+            out.append(listed(kinds[i["content_type"]], stremio_ids(i.get("content_id")), i.get("name"), year_of(i.get("release_info")), ms(i.get("added_at"))))
+    return [i for i in newer(out, since) if i["at"] or undated]
+
+
 FETCH = {"tautulli": tautulli, "tracearr": tracearr, "kodi": kodi, "stremio": stremio, "simkl": simkl, "anilist": anilist,
          "myanimelist": myanimelist, "kitsu": kitsu, "mdblist": mdblist, "tmdb": tmdb, "publicmetadb": publicmetadb, "flicklist": flicklist,
-         "tofa": tofa, "floppy": floppy, "scrob": scrob, "punchplay": punchplay}
+         "tofa": tofa, "floppy": floppy, "scrob": scrob, "punchplay": punchplay, "nuvio": nuvio}
 
 # What each needs in config.toml, and where to find it.
 NEEDS = {
@@ -719,10 +758,11 @@ NEEDS = {
     "floppy": {"url": "your Floppy's address", "api_key": "Floppy → Settings → Access & Tokens → API Token"},
     "scrob": {"url": "e.g. http://192.168.1.10:7330", "api_key": "Scrob → Connections → API Key"},
     "punchplay": {"client_id": "punchplay.tv/developers → your app's client ID", "refresh_token": "run: python bot.py connect punchplay"},
+    "nuvio": {"refresh_token": "run: python bot.py connect nuvio"},
 }
 
 
-# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio|punchplay` ; bot.py puts what it returns in config.toml ----------
+# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio|punchplay|nuvio` ; bot.py puts what it returns in config.toml ----------
 
 
 def connect(service):
@@ -766,4 +806,18 @@ def connect(service):
                 continue
             return {"type": "punchplay", "client_id": cid, "refresh_token": res["refresh_token"]}
         raise SystemExit("The code expired before it was approved.")
-    raise SystemExit("connect: simkl, tmdb, stremio or punchplay")
+    if service == "nuvio":
+        email = input("Nuvio email: ").strip()
+        try:
+            res, _ = call(f"{URLS['nuvio']}/auth/v1/token?grant_type=password", NUVIO_KEY, body={"email": email, "password": getpass.getpass("Nuvio password (not stored): ")})
+        except urllib.error.HTTPError as e:
+            raise SystemExit(f"Nuvio refused the sign-in ({e.code}).") from None
+        profiles, _ = call(f"{URLS['nuvio']}/rest/v1/rpc/sync_pull_profiles", {**NUVIO_KEY, "Authorization": f"Bearer {res['access_token']}"}, body={})
+        ids = {str(p["profile_index"]): p.get("name") or "" for p in profiles or []} or {"1": ""}
+        pick = next(iter(ids))
+        if len(ids) > 1:
+            pick = input("Which profile? " + ", ".join(f"{n} = {name}" for n, name in ids.items()) + ": ").strip()
+            if pick not in ids:
+                raise SystemExit("No such profile.")
+        return {"type": "nuvio", "profile": pick, "refresh_token": res["refresh_token"]}
+    raise SystemExit("connect: simkl, tmdb, stremio, punchplay or nuvio")

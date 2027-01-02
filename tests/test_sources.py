@@ -269,6 +269,31 @@ class Sources(unittest.TestCase):
         self.assertEqual(refreshed, ["first", "r1"], "each refresh uses the newest sign-in")
         self.assertEqual(brief(items), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "movie", None, None, None, None), ("rating", "tv", None, None, 9.0, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
 
+    def test_nuvio(self):
+        rows = [{"content_id": "tt0388629", "content_type": "series", "title": "One Piece - S2E62", "season": 2, "episode": 62, "watched_at": 1793577600000},
+                {"content_id": "tt0388629", "content_type": "series", "title": "One Piece", "season": None, "episode": None, "watched_at": 1793577600000},  # the whole show, marked
+                {"content_id": "kitsu:12", "content_type": "series", "title": "S1E5", "season": None, "episode": 5, "watched_at": 1793577600000}]
+        film = {"content_id": "tmdb:949", "content_type": "movie", "title": "Heat", "watched_at": 1793664000000}
+        library = [{"content_id": "tt0089881", "content_type": "movie", "name": "Ran", "release_info": "1985", "added_at": 1793750400000},
+                   {"content_id": "tt0903747", "content_type": "series", "name": "Breaking Bad", "status": "watching", "added_at": 1793750400000}]
+        asked = []
+
+        def history(url, params, body):
+            asked.append((body["p_profile_id"], body["p_page"]))
+            return [film] * 500 if body["p_page"] == 1 else rows
+        routes = [("grant_type=refresh_token", {"access_token": "a", "refresh_token": "r1", "expires_in": 604800}), ("sync_pull_watched_items", history), ("sync_pull_library", library)]
+        with mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"), mock.patch.dict(sources.ACCESS, clear=True):
+            items, _ = self.run_source("nuvio", {"refresh_token": "first", "profile": "2"}, routes)
+        self.assertEqual(asked, [(2, 1), (2, 2)])
+        self.assertEqual((items[0]["ids"], items[0]["name"]), ({"tmdb": "949"}, "Heat"))
+        self.assertEqual([(i["ids"], i["name"], i.get("numbering")) for i in items[500:]], [({"imdb": "tt0388629"}, "One Piece", None), ({"kitsu": "12"}, None, "anidb"), ({"imdb": "tt0089881"}, "Ran", None)])
+        self.assertEqual(brief(items[500:]), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "tv", 1, 5, None, "2026-11-02"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
+    def test_nuvio_sign_in(self):
+        call, _ = answers([("grant_type=password", {"access_token": "a", "refresh_token": "r"}), ("sync_pull_profiles", [{"profile_index": 1, "name": "Jay"}, {"profile_index": 2, "name": "Sam"}])])
+        with mock.patch.object(sources, "call", call), mock.patch("getpass.getpass", return_value="secret"), mock.patch("builtins.input", side_effect=["a@b.c", "2"]):
+            self.assertEqual(sources.connect("nuvio"), {"type": "nuvio", "profile": "2", "refresh_token": "r"})
+
 
 class Sending(unittest.TestCase):
     """bot.sync_profile with a source's items: undated ones go once, and the first pass of import = "none" sends none."""

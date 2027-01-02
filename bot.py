@@ -8,7 +8,7 @@ from its built-in metadata, else the title and year; and each episode's air date
 whatever the server's numbering. The first run imports your history (all of it, from a
 date, or none); after that it checks for new plays every few minutes. Settings: config.toml (see
 config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing;
-`connect simkl|tmdb|stremio|punchplay` signs in once and prints the settings to paste.
+`connect simkl|tmdb|stremio|punchplay|nuvio` signs in once and prints the settings to paste.
 """
 
 import http.client
@@ -739,7 +739,7 @@ def save_state(state):
 
 
 def source_id(prof, src):
-    where = src.get("url") or src.get("user") or src.get("account_id") or src.get("client_id") or ""
+    where = src.get("url") or src.get("user") or src.get("account_id") or src.get("client_id") or src.get("profile") or ""
     return f"{prof['name']}:{src['type']}:{str(where).rstrip('/')}"
 
 

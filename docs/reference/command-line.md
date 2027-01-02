@@ -16,6 +16,7 @@ The container runs `python bot.py` and keeps syncing. These options change that:
 | `connect tmdb` | Sign in to TMDB once |
 | `connect stremio` | Sign in to Stremio once |
 | `connect punchplay` | Sign in to PunchPlay once |
+| `connect nuvio` | Sign in to Nuvio once |
 
 ## Examples
 

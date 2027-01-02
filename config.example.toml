@@ -103,6 +103,10 @@ import = "all"
 #  type = "punchplay"         # history, ratings, Planning
 #  client_id = ""             # punchplay.tv/developers → new app
 #  refresh_token = ""         # python bot.py connect punchplay
+#  [[profiles.sources]]
+#  type = "nuvio"             # history, library as watchlist
+#  profile = "1"              # which Nuvio profile
+#  refresh_token = ""         # python bot.py connect nuvio
 
 # Another person on the same servers:
 # [[profiles]]

@@ -1,5 +1,5 @@
 ---
-description: Tofa, Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob and PunchPlay.
+description: Tofa, Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob, PunchPlay and Nuvio.
 ---
 
 # Players and trackers
@@ -28,6 +28,7 @@ Add each as a `[[profiles.sources]]` block, like a media server. `config.example
 | Floppy | History, ratings, Planning | `url`, `api_key` |
 | Scrob | History, ratings, watchlist | `url`, `api_key` |
 | PunchPlay | History, ratings, Planning | `client_id`, `refresh_token` (see Sign in once) |
+| Nuvio | History, your library as a watchlist | `refresh_token`, `profile` (see Sign in once) |
 
 ## Where to find each key
 
@@ -45,10 +46,10 @@ Add each as a `[[profiles.sources]]` block, like a media server. `config.example
 
 ## Sign in once
 
-SIMKL, TMDB, Stremio and PunchPlay need you to sign in. Run this on the machine with the container, and follow what it says:
+SIMKL, TMDB, Stremio, PunchPlay and Nuvio need you to sign in. Run this on the machine with the container, and follow what it says:
 
 ```bash
-docker exec -it metadb-watchlink python bot.py connect simkl     # or tmdb, stremio or punchplay
+docker exec -it metadb-watchlink python bot.py connect simkl     # or tmdb, stremio, punchplay or nuvio
 ```
 
 It saves the sign-in in your config. Restart the container afterwards. To sign in again later, run it again.
@@ -57,6 +58,7 @@ It saves the sign-in in your config. Restart the container afterwards. To sign i
 * **TMDB:** asks for your API Read Access Token (themoviedb.org → Settings → API), then a link to approve.
 * **PunchPlay:** asks for your client ID, then shows a link to approve. It changes its sign-in every hour; the newest one is kept in `tokens.json` in your config folder.
 * **Stremio:** asks for your email and password, and swaps them for a key. The password isn't stored.
+* **Nuvio:** asks for your email and password, then which profile. The password isn't stored. The sign-in changes as it's used; the newest one is kept in `tokens.json` in your config folder.
 
 On Unraid, open the container's **Console** and run `python bot.py connect simkl`.
 
@@ -80,5 +82,4 @@ MetaDB's API dates a rating, and a watchlist entry, when it's saved. So imported
 * **Sofa Time:** no public API.
 * **BingeBase, Movie Paradise:** only apps they have approved can sign in.
 * **WeTrakr:** gives out API keys on request.
-* **Nuvio:** has an API, but signing in takes your Nuvio email and password.
 * **Sonarr, Radarr:** they don't know what you've watched.
