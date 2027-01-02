@@ -7,6 +7,9 @@ bot.py to send, oldest first:
   rating:    {"kind": "rating", ..., "score": 0.5 to 10}
   watchlist: {"kind": "watchlist", ...}
 
+A watched item with "progress" says how far someone is, not that they watched it just now: its date also moves for other
+reasons, so bot.py sends each episode once.
+
 An item a source gives no date for carries "key" and "value": bot.py sends it once, and again only if the value
 changes (a new score). Trakt isn't here: MetaDB connects to Trakt itself (Settings → Trakt).
 """
@@ -16,7 +19,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 VERSION = "1.1.0"
 PAGE = 200
@@ -39,14 +42,15 @@ def call(url, headers=None, params=None, body=None, method=None):
 
 
 def when(v):
-    """A date as the services write it (ISO 8601, with a space or a T; or Unix seconds) in UTC, or None."""
+    """A date as the services write it (ISO 8601, with a space or a T; or Unix seconds) in UTC, or None. To the second, as
+    the sync remembers where it's up to: with its fraction, the newest play would look new every time."""
     if v in (None, "", 0) or str(v).startswith("0000"):
         return None
     try:
         if isinstance(v, (int, float)) or str(v).isdigit():
             return datetime.fromtimestamp(int(v), timezone.utc)
         t = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", str(v).strip()).replace("Z", "+00:00"))
-        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)  # shortcut: dates without a zone (Kodi) are taken as UTC
+        return t.replace(microsecond=0, tzinfo=t.tzinfo or timezone.utc)  # shortcut: dates without a zone (Kodi) are taken as UTC
     except ValueError:
         return None
 
@@ -122,9 +126,11 @@ def tautulli(src, since, undated):
     while True:
         rows = api("get_history", order_column="date", order_dir="desc", start=start, length=PAGE).get("data") or []
         for r in rows:
-            at = when(r.get("stopped") or r.get("date"))
-            if not at or at <= since:
+            began, at = when(r.get("date")), when(r.get("stopped") or r.get("date"))
+            if began and began <= since - timedelta(days=1):
                 return out
+            if not at or at <= since:
+                continue  # listed by start: one that started earlier can have ended later
             if r.get("watched_status") != 1 or who and who not in (str(r.get("user")).casefold(), str(r.get("friendly_name")).casefold()):
                 continue
             if r.get("media_type") == "movie":
@@ -229,20 +235,22 @@ def stremio(src, since, undated):
     for it in res.get("result") or []:
         st, media = it.get("state") or {}, {"movie": "movie", "series": "tv"}.get(it.get("type"))
         ids, name, year = stremio_ids(it.get("_id")), it.get("name"), year_of(it.get("year"))
-        if not media or it.get("temp"):
+        if not media:
             continue
         last = when(st.get("lastWatched"))
         if media == "movie" and (st.get("timesWatched") or st.get("flaggedWatched")) and last:
             out.append(watched("movie", ids, name, year, last))
         elif media == "tv" and last:
-            # The last episode played: the server logs every episode up to it (shortcut: a rewatch of an earlier
-            # episode counts as that one; Stremio's per-episode bitfield would tell more).
-            m = re.fullmatch(r"(?:tt\d+|tmdb:\d+):(\d+):(\d+)|kitsu:\d+:(\d+)", st.get("video_id") or "")
+            # The furthest episode watched: the server logs every episode up to it. "watched" is "<its id>:<count>:<bits>";
+            # video_id is the one to play next, so it only says something while that one is flagged as watched.
+            furthest = (st.get("watched") or "").rsplit(":", 2)[0] or (st.get("video_id") if st.get("flaggedWatched") else "")
+            m = re.fullmatch(r"(?:tt\d+|tmdb:\d+):(\d+):(\d+)|kitsu:\d+:(\d+)", furthest or "")
             if m and m[3]:
-                out.append(watched("tv", ids, name, year, last, 1, int(m[3]), numbering="anidb"))  # Kitsu numbers each entry from 1
+                out.append(watched("tv", ids, name, year, last, 1, int(m[3]), numbering="anidb") | {"progress": True})  # Kitsu numbers each entry from 1
             elif m and int(m[2]):
-                out.append(watched("tv", ids, name, year, last, int(m[1]), int(m[2])))
-        if not it.get("removed") and not last and not st.get("timesWatched"):
+                out.append(watched("tv", ids, name, year, last, int(m[1]), int(m[2])) | {"progress": True})
+        # Added and not watched. Stremio dates lastWatched when a title is added too; "temp": played, but not added.
+        if not it.get("removed") and not it.get("temp") and not st.get("timesWatched") and not st.get("flaggedWatched") and not st.get("watched"):
             out.append(listed(media, ids, name, year, when(it.get("_ctime"))))
     return newer(out, since)
 
@@ -280,13 +288,13 @@ def simkl(src, since, undated):
 # ---------- AniList, MyAnimeList, Kitsu: one entry per season, with episodes watched (progress) ----------
 
 
-def anime_entry(out, media, ids, name, year, status, progress, value, at, added):
+def anime_entry(out, media, ids, name, year, status, progress, value, at, added, edited=None):
     """Progress N becomes "episode N of this entry", which the server places on TMDB (AniBridge's mappings)."""
     if media == "movie" and status == "completed" or media == "tv" and progress:
-        out.append(watched(media, ids, name, year, at, 1, progress, numbering="anidb") if media == "tv" else watched("movie", ids, name, year, at))
+        out.append(watched(media, ids, name, year, at, 1, progress, numbering="anidb") | {"progress": True} if media == "tv" else watched("movie", ids, name, year, at))
     key = ":".join(f"{k}{v}" for k, v in sorted(ids.items()))
     if value:  # these sites date the entry, not the rating: sent when the score changes
-        out.append(rating(media, ids, name, year, value, at, key=key))
+        out.append(rating(media, ids, name, year, value, edited or at, key=key))
     if status == "planned":
         out.append(listed(media, ids, name, year, added))
 
@@ -353,7 +361,7 @@ def kitsu(src, since, undated):
             status = {"completed": "completed", "planned": "planned"}.get(a.get("status"))
             anime_entry(out, "movie" if info.get("subtype") == "movie" else "tv", ids_of({"kitsu": aid}),
                         (info.get("titles") or {}).get("en") or info.get("canonicalTitle"), year_of(info.get("startDate")), status,
-                        a.get("progress") or 0, score(a.get("ratingTwenty"), 20), when(a.get("progressedAt") or a.get("updatedAt")), when(a.get("createdAt")))
+                        a.get("progress") or 0, score(a.get("ratingTwenty"), 20), when(a.get("progressedAt") or a.get("updatedAt")), when(a.get("createdAt")), when(a.get("updatedAt")))
         url, params = ((res or {}).get("links") or {}).get("next"), None
     return [i for i in newer(out, since) if i.get("key") or i["at"]]
 

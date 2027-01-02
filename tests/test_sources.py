@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
 import sources  # noqa: E402
 
+bot.RETRY_FILE = f"{tempfile.mkdtemp()}/retry.json"  # every sync writes it
+
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 T = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)  # noqa: E731
 
@@ -64,6 +66,10 @@ class Sources(unittest.TestCase):
             ("get_history", history), ("get_metadata", lambda u, p, b: {"response": {"data": meta.get(p["rating_key"], {})}})], since=T("2000-01-01"))
         self.assertEqual(len(items), 1, "partial plays, other users and plays before the cursor are left out")
         self.assertEqual((items[0]["ids"], items[0]["season"], items[0]["episode"], items[0]["aired"]), ({"tmdb": "95396", "tvdb": "371980"}, 2, 3, "2025-01-31"))
+        rows = history["response"]["data"]["data"] = [{"date": 1735001000, "stopped": 1735002000, "media_type": "movie", "title": "Short", "watched_status": 1},
+                                                      {"date": 1735000000, "stopped": 1735007000, "media_type": "movie", "title": "Long", "watched_status": 1}]
+        items, _ = self.run_source("tautulli", {"url": "http://t:8181", "api_key": "k"}, [("get_history", history)], since=datetime.fromtimestamp(rows[0]["stopped"], timezone.utc))
+        self.assertEqual([i["name"] for i in items], ["Long"], "started before one that's been sent, and ended after it")
 
     def test_tracearr(self):
         page1 = {"data": [{"media_type": "episode", "show_title": "Andor", "season_number": 1, "episode_number": 4, "show_media_id": "s1",
@@ -95,15 +101,18 @@ class Sources(unittest.TestCase):
 
     def test_stremio(self):
         lib = {"result": [
-            {"_id": "tt0903747", "type": "series", "name": "Breaking Bad", "state": {"lastWatched": "2025-04-01T10:00:00.000Z", "video_id": "tt0903747:2:5", "timesWatched": 0}},
+            {"_id": "tt0903747", "type": "series", "name": "Breaking Bad", "state": {"lastWatched": "2025-04-01T10:00:00.123Z", "video_id": "tt0903747:2:6", "timesWatched": 5, "flaggedWatched": 0,
+                                                                                     "watched": "tt0903747:2:5:12:eJyTZwAAAEAAIA=="}},  # episode 5 done: 6 is next
+            {"_id": "tt5", "type": "series", "name": "Just opened", "removed": True, "temp": True, "state": {"lastWatched": "2025-04-01T10:00:00Z", "video_id": "tt5:1:1", "flaggedWatched": 0}},
             {"_id": "tt0113277", "type": "movie", "name": "Heat", "state": {"lastWatched": "2025-03-01T10:00:00Z", "timesWatched": 1}},
-            {"_id": "kitsu:1376", "type": "series", "name": "Frieren", "state": {"lastWatched": "2025-02-01T10:00:00Z", "video_id": "kitsu:1376:7"}},
-            {"_id": "tt0816692", "type": "movie", "name": "Interstellar", "_ctime": "2025-01-05T00:00:00Z", "state": {}},
+            {"_id": "kitsu:1376", "type": "series", "name": "Frieren", "state": {"lastWatched": "2025-02-01T10:00:00Z", "video_id": "kitsu:1376:7", "flaggedWatched": 1}},
+            {"_id": "tt6", "type": "movie", "name": "Not added", "removed": True, "temp": True, "state": {"lastWatched": "2025-02-01T10:00:00Z", "timesWatched": 1}},
+            {"_id": "tt0816692", "type": "movie", "name": "Interstellar", "_ctime": "2025-01-05T00:00:00Z", "state": {"lastWatched": "2025-01-05T00:00:00Z"}},  # dated when it was added
             {"_id": "tt1", "type": "movie", "name": "Gone", "removed": True, "_ctime": "2025-01-05T00:00:00Z", "state": {}},
             {"_id": "tt2", "type": "other", "name": "Channel", "state": {}}]}
         items, _ = self.run_source("stremio", {"auth_key": "a"}, [("datastoreGet", lib)])
         got = {(i["kind"], i["name"]): i for i in items}
-        self.assertEqual(set(got), {("watched", "Breaking Bad"), ("watched", "Heat"), ("watched", "Frieren"), ("watchlist", "Interstellar")})
+        self.assertEqual(set(got), {("watched", "Breaking Bad"), ("watched", "Heat"), ("watched", "Frieren"), ("watched", "Not added"), ("watchlist", "Interstellar")})
         self.assertEqual((got[("watched", "Breaking Bad")]["season"], got[("watched", "Breaking Bad")]["episode"]), (2, 5))
         self.assertEqual((got[("watched", "Frieren")]["ids"], got[("watched", "Frieren")]["numbering"]), ({"kitsu": "1376"}, "anidb"))
 
@@ -159,6 +168,9 @@ class Sources(unittest.TestCase):
         items, _ = self.run_source("kitsu", {"user": "jake"}, [("filter[slug]", {"data": [{"id": "99"}]}), ("library-entries", entries)])
         self.assertEqual(brief(items), [("watched", "movie", None, None, None, "2025-03-01"), ("rating", "movie", None, None, 8.5, "2025-03-01")])
         self.assertEqual((items[0]["ids"], items[0]["year"]), ({"kitsu": "11"}, 1988))
+        entries["data"][0]["attributes"].update(progressedAt="2025-03-01T00:00:00.000Z", updatedAt="2025-03-05T00:00:00.000Z")
+        items, _ = self.run_source("kitsu", {"user": "jake"}, [("filter[slug]", {"data": [{"id": "99"}]}), ("library-entries", entries)], since=T("2025-03-02"), undated=False)
+        self.assertEqual(brief(items), [("rating", "movie", None, None, 8.5, "2025-03-05")], "rated some days after it was watched")
 
     def test_mdblist(self):
         watched = {"movies": [{"last_watched_at": "2025-01-01T00:00:00Z", "movie": {"title": "Heat", "ids": {"imdb": "tt0113277", "tmdb": 949}}},

@@ -3,12 +3,14 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot  # noqa: E402
+
+bot.RETRY_FILE = f"{tempfile.mkdtemp()}/retry.json"  # every sync writes it
 
 
 class Units(unittest.TestCase):
@@ -95,6 +97,73 @@ class Units(unittest.TestCase):
             self.assertEqual(len(bot.plex_plays({**src, "account_id": 5}, since, True)), 2, "their plays from the history")
             self.assertNotIn("/library/sections", asked, "the owner's ticks never go to someone else's profile")
 
+    def sync(self, state, fetch, send=None, times=1, imp="all"):
+        """What sync_profile sends, syncing a Jellyfin that gives fetch(since)."""
+        sent, d = [], tempfile.mkdtemp()
+
+        def ok(watchlink, key, play, dry_run, look=False):
+            if not look:
+                if send:
+                    send(play)
+                sent.append(play["label"])
+            return "logged", "", "m1", {"progress": 1}
+        prof = {"name": "me", "metadb_api_key": "mdb_x", "import": imp, "sources": [{"type": "jellyfin", "url": "http://j", "api_key": "k"}]}
+        with mock.patch.dict(bot.FETCH, {"jellyfin": lambda src, since, undated: fetch(since)}), mock.patch.object(bot, "send", ok), mock.patch.object(bot, "log"), \
+                mock.patch.multiple(bot, STATE=f"{d}/state.json", RETRY_FILE=f"{d}/r.json", EVENTS_FILE=f"{d}/e.json", LIBRARY_FILE=f"{d}/l.json", LINKS_FILE=f"{d}/k.json"):
+            for _ in range(times):
+                bot.sync_profile({"watchlink_url": "http://w"}, prof, state, False)
+        return sent
+
+    def setUp(self):
+        for known in (bot.LINKS, bot.RETRY, bot.LIBRARY, bot.BACKLOG):
+            known.clear()
+        bot.EVENTS.clear()
+
+    def test_newest_play_goes_once(self):  # Jellyfin's dates have a fraction
+        at = bot.parse_time("2026-12-30T20:10:11.1234567Z")
+        self.assertEqual(self.sync({}, lambda since: [{"media": "movie", "name": "Heat", "label": "Heat", "at": at}] if at > since else [], times=3), ["Heat"])
+
+    def test_ticked_at_once(self):  # a season ticked as watched has one date; a sync that stops in the middle of it loses none
+        at, left = datetime(2026, 12, 30, 20, tzinfo=timezone.utc), [2]
+
+        def stops(play):
+            left[0] -= 1
+            if left[0] == 0:
+                raise bot.Unreachable("down")
+        season = [{"media": "tv", "name": "S", "label": f"S S01E0{n}", "season": 1, "episode": n, "at": at} for n in (1, 2, 3)]
+        self.assertEqual(self.sync({}, lambda since: [dict(p) for p in season] if at > since else [], stops, times=3), ["S S01E01", "S S01E02", "S S01E03"])
+
+    def test_late_plays(self):  # a film started before an episode that ended first
+        day = lambda h: datetime(2026, 12, 30, h, tzinfo=timezone.utc)  # noqa: E731
+        plays, state = [{"media": "tv", "name": "S", "label": "S S01E01", "season": 1, "episode": 1, "at": day(21)}], {}
+        fetch = lambda since: [dict(p) for p in plays if p["at"] > since]  # noqa: E731
+        for imp in ("all", "2026-12-30"):
+            state, plays[1:] = {}, []
+            bot.LINKS.clear()
+            self.assertEqual(self.sync(state, fetch, imp=imp), ["S S01E01"])
+            plays += [{"media": "movie", "name": "Heat", "label": "Heat", "at": day(20)}, {"media": "movie", "name": "Ran", "label": "Ran", "at": datetime(2026, 12, 29, tzinfo=timezone.utc)}]
+            state["me:jellyfin:http://j"]["retried"] = "2026-12-01T00:00:00Z"  # a day later
+            self.assertEqual(self.sync(state, fetch, times=2, imp=imp), ["Ran", "Heat"] if imp == "all" else ["Heat"], "once, and none from before the import's start")
+
+    def test_progress_goes_once(self):  # AniList dates an entry anew for every change to it
+        at = [datetime(2026, 12, 30, tzinfo=timezone.utc)]
+        fetch = lambda since: [{"media": "tv", "name": "F", "label": "F S01E12", "season": 1, "episode": 12, "progress": True, "at": at[0]}] if at[0] > since else []  # noqa: E731
+        state = {}
+        self.assertEqual(self.sync(state, fetch), ["F S01E12"])
+        at[0] += timedelta(days=1)
+        self.assertEqual(self.sync(state, fetch), [])
+
+    def test_writes_only_changes(self):
+        path = f"{tempfile.mkdtemp()}/x.json"
+        bot.write(path, "1")
+        os.utime(path, (1, 1))
+        bot.write(path, "1")
+        self.assertEqual(os.path.getmtime(path), 1)
+        bot.write(path, "2")
+        os.remove(path)
+        bot.write(path, "2")
+        self.assertTrue(os.path.exists(path), "deleted by hand: written again")
+
     def test_plex_looks_back_once(self):
         cfg = {"watchlink_url": "http://w"}
         asked = []
@@ -129,7 +198,7 @@ class Units(unittest.TestCase):
                          {"anilist": "20958", "mal": "25777", "kitsu": "8671"})
 
     def test_parse_time(self):
-        self.assertEqual(bot.parse_time("2024-05-01T20:11:43.1234567Z"), datetime(2024, 5, 1, 20, 11, 43, 123456, tzinfo=timezone.utc))
+        self.assertEqual(bot.parse_time("2024-05-01T20:11:43.1234567Z"), datetime(2024, 5, 1, 20, 11, 43, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":

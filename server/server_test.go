@@ -39,6 +39,17 @@ func TestEpisodeNumber(t *testing.T) {
 	eq(t, episodeNumber(got(), 0, 2), 0, "specials aren't counted")
 }
 
+// One Piece on TMDB: season 2 is episodes 62 to 77, not 1 to 16.
+func TestNumbersRunOn(t *testing.T) {
+	var show *Title
+	json.Unmarshal([]byte(`{"id": "t37854", "tmdb_id": 37854, "number_of_episodes": 91, "last_episode_to_air": {"season_number": 3, "episode_number": 91},
+		"seasons": [{"season_number": 0, "episode_count": 4}, {"season_number": 1, "episode_count": 61}, {"season_number": 2, "episode_count": 16}, {"season_number": 3, "episode_count": 14}]}`), &show)
+	for _, c := range [][3]int{{1, 61, 61}, {2, 62, 62}, {3, 91, 91}, {2, 1, 62}, {1, 80, 80}, {2, 78, 0}, {3, 92, 0}, {0, 1, 0}} {
+		n, _, _ := facts("tv", show, c[0], c[1], 0)
+		eq(t, n, c[2], fmt.Sprintf("S%dE%d", c[0], c[1]))
+	}
+}
+
 func TestFacts(t *testing.T) {
 	n := func(s, e, span int) int { n, _, _ := facts("tv", got(), s, e, span); return n }
 	eq(t, n(2, 10, 0), 20, "the last")
@@ -427,12 +438,41 @@ func TestWrites(t *testing.T) {
 	n, err := markWatched(key, "tv", &show, 1, 3, at(2025), 0)
 	eq(t, [2]any{*n, err}, [2]any{3, error(nil)}, "MetaDB's count")
 	eq(t, sent[0], `PUT /api/v1/me/watched/tv/t5 {"episodes":[{"number":1},{"number":2},{"number":3}],"watched_at":"2025-01-01T00:00:00Z"}`, "S01E03 and those before")
+	markWatched(key, "tv", &show, 1, 5, at(2026), 0)
+	markWatched(key, "tv", &show, 1, 2, at(2026), 0)
+	eq(t, []string{sent[1], sent[2]}, []string{`PUT /api/v1/me/watched/tv/t5 {"episodes":[{"number":4},{"number":5}],"watched_at":"2026-01-01T00:00:00Z"}`,
+		`PUT /api/v1/me/watched/tv/t5 {"episodes":[{"number":2}],"watched_at":"2026-01-01T00:00:00Z"}`}, "then only what's new, and always the play itself")
 
 	ok, _ := addToWatchlist(key, "movie", &Title{ID: "m9"})
 	eq(t, ok, false, "watched: not put on the watchlist")
 	sent = nil
 	ok, _ = addToWatchlist(key, "movie", &Title{ID: "m8"})
 	eq(t, [2]any{ok, sent[len(sent)-1]}, [2]any{true, "PUT /api/v1/me/watchlist/movie/m8 "}, "added")
+}
+
+// A show MetaDB doesn't have costs one request, not one for each of its episodes.
+func TestMissingOnce(t *testing.T) {
+	asked := 0
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if strings.Contains(r.URL.Path, "/search/") {
+			w.Write([]byte(`{"results": []}`))
+			return
+		}
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error": {"code": "not_found", "message": "No such title."}}`))
+	}))
+	defer fake.Close()
+	metadbAPI = fake.URL
+	for range 3 {
+		if _, err := title("tv", "tvdb-99999", "mdb_x"); err == nil || err.Error() != "No such title." {
+			t.Fatal(err)
+		}
+		if _, err := identify("tv", "Nobody Has This", 2020, "2020-01-01", "mdb_x"); err == nil {
+			t.Fatal("found it")
+		}
+	}
+	eq(t, asked, 2, "requests")
 }
 
 // TheTVDB not answering MetaDB: what the date places still counts, nothing is guessed, and "none" isn't remembered.

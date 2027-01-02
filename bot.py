@@ -87,13 +87,23 @@ def remember(play, metadb_id, answer):
             t["watched"] = max(t.get("watched") or "", iso(play["at"]))
 
 
+WRITTEN = {}  # file -> what was last written to it, hashed
+
+
+def write(path, text):
+    """Never a half-written file, and none that hasn't changed: a sync every few minutes would keep a disk from sleeping."""
+    if WRITTEN.get(path) == hash(text) and os.path.exists(path):
+        return
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+    WRITTEN[path] = hash(text)
+
+
 def save_library():
     with LOCK:
         data = json.dumps(LIBRARY)
-    tmp = LIBRARY_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(data)
-    os.replace(tmp, LIBRARY_FILE)
+    write(LIBRARY_FILE, data)
 
 
 def load_library():
@@ -112,10 +122,7 @@ def source_status(sid, **fields):
 def save_events():
     with LOCK:
         data = json.dumps(EVENTS)
-    tmp = EVENTS_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(data)
-    os.replace(tmp, EVENTS_FILE)
+    write(EVENTS_FILE, data)
 
 
 def load_events():
@@ -140,10 +147,7 @@ def play_id(play):
 
 
 def save_retry():
-    tmp = RETRY_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(RETRY, f)
-    os.replace(tmp, RETRY_FILE)
+    write(RETRY_FILE, json.dumps(RETRY))
 
 
 def load_retry():
@@ -158,15 +162,11 @@ def note_outcome(sid, play, result):
     """Keeps a play that couldn't be placed for later, or drops it once it is."""
     waiting, pid = RETRY.setdefault(sid, {}), play_id(play)
     if result in FAILED:
-        known, kept = waiting.get(pid), {**play, "at": iso(play["at"]) if play["at"] else None, "tried": iso(datetime.now(timezone.utc))}
-        waiting[pid] = kept
-        if known and {**known, "tried": ""} == {**kept, "tried": ""}:
-            return  # only the time is new: save_seen writes it
+        waiting[pid] = {**play, "at": iso(play["at"]) if play["at"] else None, "tried": iso(datetime.now(timezone.utc))}
         while len(waiting) > MAX_EVENTS:
             del waiting[next(iter(waiting))]
-    elif waiting.pop(pid, None) is None:
-        return
-    save_retry()
+    else:
+        waiting.pop(pid, None)
 
 
 def failed_before(sid):
@@ -218,9 +218,9 @@ def link(sid, play, result, detail, metadb_id, answer):
 
 
 def sent_already(sid, play):
-    """Whether this play, or a later one of the same item, has been sent."""
+    """Whether this play, or a later one of the same item, has been sent. For "progress", any will do."""
     known = LINKS.get(sid, {}).get(link_key(play), {}).get("plays", {}).get(play["label"])
-    return bool(known and known["watched"] and known["watched"] >= iso(play["at"]))
+    return bool(known and known["watched"] and (play.get("progress") or known["watched"] >= iso(play["at"])))
 
 
 def season_again(sid, since):
@@ -245,10 +245,7 @@ def save_links():
     LINKS_CHANGED.clear()
     with LOCK:
         data = json.dumps(LINKS)
-    tmp = LINKS_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(data)
-    os.replace(tmp, LINKS_FILE)
+    write(LINKS_FILE, data)
 
 
 def load_links():
@@ -322,9 +319,9 @@ def get_json(url, headers, params=None):
 
 
 def parse_time(s):
-    """ISO 8601 as Emby and Jellyfin write it (7 decimals on the seconds; Python takes 6)."""
+    """ISO 8601 as Emby and Jellyfin write it (7 decimals on the seconds; Python takes 6). To the second (see sources.when)."""
     t = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", s).replace("Z", "+00:00"))
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return t.replace(microsecond=0, tzinfo=t.tzinfo or timezone.utc)
 
 
 def iso(t):
@@ -731,15 +728,17 @@ def load_state():
 
 
 def save_state(state):
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f, indent=2)
-    os.replace(tmp, STATE)  # never a half-written file
+    write(STATE, json.dumps(state, indent=2))
 
 
 def source_id(prof, src):
     where = src.get("url") or src.get("user") or src.get("account_id") or src.get("client_id") or ""
     return f"{prof['name']}:{src['type']}:{str(where).rstrip('/')}"
+
+
+# How far back the daily look for late plays goes: Jellyfin dates a play by when it started, so one that ended after
+# a shorter one is behind it; and apps send what was watched offline once they're back online.
+LATE = timedelta(days=30)
 
 
 def sync_profile(cfg, prof, state, dry_run):
@@ -750,7 +749,7 @@ def sync_profile(cfg, prof, state, dry_run):
         imp = str(prof.get("import", "all"))  # where the import starts
         start = EPOCH if imp == "all" else datetime.now(timezone.utc) if imp == "none" else datetime.fromisoformat(imp).replace(tzinfo=timezone.utc)
         if first:
-            st = {"cursor": iso(start), "undated": imp == "all"}
+            st = {"cursor": iso(start), "undated": imp == "all", "from": iso(start)}
         if src["type"] == "plex" and not st.get("ticks"):  # synced before ticks were read: once, from the import's start
             src = {**src, "ticks_since": start}
             if not first:
@@ -761,9 +760,12 @@ def sync_profile(cfg, prof, state, dry_run):
             st["round"] = [BUILD, began]
             state[sid] = {**(state.get(sid) or {}), "round": st["round"]}
             save_state(state)
+        cursor = since = parse_time(st["cursor"])
+        if due and st.get("linked") == 3:  # once a day, further back: a play can turn up late (see LATE)
+            since = min(cursor, max(cursor - LATE, parse_time(st.setdefault("from", st["cursor"] if imp == "none" else iso(start)))))
         log(f"{sid}: reading history" + (" (the first import can take a few minutes)" if first and st["undated"] else f" since {st['cursor']}"))
         try:
-            plays = FETCH[src["type"]](src, parse_time(st["cursor"]), st["undated"])
+            plays = FETCH[src["type"]](src, since, st["undated"])
             matched = not dry_run and not first and MATCHED["at"] and st.get("matched", "") <= MATCHED["at"]
             matches = load_matches() if matched else []
             again = [{**p, "at": parse_time(p["at"]) if p["at"] else None} for p in RETRY.get(sid, {}).values()
@@ -787,9 +789,8 @@ def sync_profile(cfg, prof, state, dry_run):
         plays = [p for p in plays if not p.get("key") or not (first and not st["undated"]) and st["sent"].get(p["key"]) != p["value"]]
         if first and not st["undated"]:
             st["sent"].update({p["key"]: p["value"] for p in keyed})
-        if src is not plain_src and not first:  # looking further back: carry on where a pass that stopped had got to
-            cursor = parse_time(st["cursor"])
-            plays = [p for p in plays if not (p["at"] and p["at"] <= cursor and sent_already(sid, p))]
+        if not first:  # looking further back, or carrying on where a sync stopped: only what it didn't send
+            plays = [p for p in plays if not p["at"] or (not sent_already(sid, p) if p.get("kind", "watched") == "watched" else p["at"] > cursor)]
         if plays:
             log(f"{sid}: {len(plays)} new item(s)")
         new = {play_id(p) for p in plays}
@@ -807,8 +808,9 @@ def sync_profile(cfg, prof, state, dry_run):
                 if not dry_run:
                     note_outcome(sid, play, result)
                     link(sid, play, result, detail, metadb_id, answer)
-                    if i % 100 == 99:
-                        save_seen()  # a crash keeps what a long import has done
+                    if i % 25 == 24:  # a crash keeps what a long import has done
+                        save_seen() if i % 100 == 99 else save_retry()
+                        save_state(state)
                 if i >= len(plays) + len(again) and result not in FAILED:  # it's in History and the library already
                     continue
                 if len(plays) <= i < len(plays) + len(again):
@@ -817,13 +819,12 @@ def sync_profile(cfg, prof, state, dry_run):
                     forget_failure(sid, play)
                 record(sid, play, result, detail, metadb_id)
                 remember(play, metadb_id, answer)
-                if play["at"]:
+                if play["at"] and (i + 1 >= len(plays) or plays[i + 1]["at"] != play["at"]):  # a season ticked at once has one date: past it once all are sent
                     st["cursor"] = max(st["cursor"], iso(play["at"]))
                 if play.get("key") and not dry_run:
                     st["sent"][play["key"]] = play["value"]
                 if not dry_run:
                     state[sid] = st
-                    save_state(state)
             if not dry_run:  # everything's sent: whatever happens below, not again
                 st["undated"] = False
                 if src["type"] == "plex":
@@ -849,9 +850,10 @@ def sync_profile(cfg, prof, state, dry_run):
         except Unreachable as e:
             error = f"MetaDB isn't answering, so this sync stopped part way. The next one carries on by itself. ({e})"
             log(f"{sid}: {error}")
-        if not error and not dry_run:
-            state[sid] = st
-            save_state(state)
+        finally:  # also when it's told to stop
+            if not dry_run:
+                save_retry()
+                save_state(state)
         source_status(sid, error=error, checked=iso(datetime.now(timezone.utc)), cursor=state.get(sid, st)["cursor"])
 
 
