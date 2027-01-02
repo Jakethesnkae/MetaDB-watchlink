@@ -11,6 +11,7 @@ config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what w
 `connect simkl` (or any other app) asks for what it needs and puts it in config.toml, as the web UI's Settings do.
 """
 
+import contextlib
 import http.client
 import json
 import os
@@ -940,11 +941,22 @@ def drop_root():
     os.setuid(uid)
 
 
+def private(path):
+    """Opens a file with keys in it to write: closed to other accounts, and never more open than config.toml is."""
+    f = open(path, "w", encoding="utf-8")
+    with contextlib.suppress(OSError):  # a disk without permissions (a Windows share)
+        os.chmod(path, os.stat(CONFIG).st_mode & 0o770 if os.path.exists(CONFIG) else 0o600)
+    return f
+
+
 def first_config():
     """The config, or what's wrong with it. On the very first start a starter config.toml is written."""
     if not os.path.exists(CONFIG):
         shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.toml"), CONFIG)
+        os.chmod(CONFIG, 0o600)
         log(f"First start: wrote a starter {CONFIG}.")
+    with contextlib.suppress(OSError):  # it holds keys: close it to other accounts (Watchlink used to leave it open)
+        os.chmod(CONFIG, os.stat(CONFIG).st_mode & 0o770)
     try:
         return load_config(CONFIG)
     except SystemExit as e:

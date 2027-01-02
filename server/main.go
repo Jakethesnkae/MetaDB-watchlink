@@ -420,7 +420,7 @@ func logged(h http.Handler) http.Handler {
 		rec := &status{ResponseWriter: w, code: 200}
 		h.ServeHTTP(rec, r)
 		if r.URL.Path != "/health" { // the bot checks it while starting: not worth a line each time
-			log.Printf("%s %s %d", r.Method, r.URL.Path, rec.code)
+			log.Printf("%s %q %d", r.Method, r.URL.Path, rec.code) // %q: a line break in it can't fake a line of the log
 		}
 	})
 }
