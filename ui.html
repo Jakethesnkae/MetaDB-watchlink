@@ -133,6 +133,7 @@
   #w-body .form { flex-direction: column; align-items: stretch; max-width: 340px; gap: 12px; margin-bottom: 14px; }
   #w-body .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   #w-body input[type=date] { color-scheme: dark; }
+  #w-body label small { font-size: 12px; }
   #w-body .code { font: 700 24px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .1em; }
   details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   [hidden] { display: none !important; }
@@ -275,6 +276,9 @@
         <p class="muted" style="margin-top:0">Press Connect, then allow it on MetaDB. The key goes into config.toml by itself.</p>
         <table><tbody id="connectrows"></tbody></table>
         <p id="connectmsg" class="msg" role="status" aria-live="polite" style="margin-left:0"></p>
+      </div>
+      <div class="panel" id="apps" hidden>
+        <h2>Apps</h2>
       </div>
       <div class="panel">
         <h2>config.toml <small id="confignote"></small></h2>
@@ -663,9 +667,9 @@ async function loadConfig() {
   try { $("configtext").value = loaded = (await api("/api/config")).text; $("configtext").disabled = false; $("save").disabled = false; $("confignote").textContent = ""; }
   catch (err) { $("savemsg").className = "msg bad"; $("savemsg").textContent = err.message; }
 }
-// First-time setup, a button per step (wizard.py). `w` holds what was picked here but isn't on the bot yet.
-const w = { kind: null, shown: null, timer: null };
-const field = (label, attrs) => h("label", {}, label, h("input", { required: true, ...attrs }));
+// First-time setup, a button per step (wizard.py), and later Settings → Apps, which has the connecting step alone. `w` holds what was picked here but isn't on the bot yet.
+const w = { kind: null, shown: null, timer: null, typed: {} };
+const field = (label, attrs, hint) => h("label", {}, label, h("input", { required: true, ...attrs }), hint ? h("small", {}, hint) : null);
 const button = (text, onclick, primary = true) => h("button", { class: primary ? "btn primary" : "btn", type: "button", onclick }, text);
 function form(kids, submit) {
   return h("form", { class: "form", onsubmit: (ev) => { ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); act(() => submit(f), ev.target); } }, ...kids);
@@ -690,18 +694,21 @@ const again = (url) => h("p", { class: "muted" }, "No new tab? ", h("a", { href:
 async function loadWizard() {
   let s = null;
   if (status.editable) { try { s = await api("/api/setup"); } catch { return; } }
-  const connected = !!s && !!s.link.profiles[0] && s.link.profiles[0].connected;
-  const step = !s ? 0 : !connected ? 1 : s.server.status !== "ready" ? 2 : 3;
+  const connected = !!s && !!s.link.profiles[0] && s.link.profiles[0].connected, adding = !status.setup, ready = !!s && s.server.status === "ready";
+  const step = adding ? (ready ? 4 : 2) : !s ? 0 : !connected ? 1 : ready ? 3 : 2;
+  $(adding ? "apps" : "setup").insertBefore($("wizard"), adding ? null : $("setup-hand"));
+  $("wizard").hidden = false; $("w-steps").hidden = adding;
+  if (ready) { w.kind = null; w.typed = {}; }  // that one's done: what comes next starts at the list
   const waiting = (step === 1 && s.link.status === "waiting") || (step === 2 && s.server.status === "waiting");
   clearTimeout(w.timer);
   if (waiting) w.timer = setTimeout(loadWizard, 2000);
   const now = JSON.stringify([step, w.kind, s]);
   if (now === w.shown) return;  // unchanged: don't touch what's being typed
   w.shown = now;
-  $("w-steps").replaceChildren(...["Password", "MetaDB", "Media server", "Import"].map((t, i) =>
+  $("w-steps").replaceChildren(...["Password", "MetaDB", "Media server or app", "Import"].map((t, i) =>
     h("li", { class: i < step ? "done" : null, "aria-current": i === step ? "step" : null }, `${i < step ? "✓" : `${i + 1}.`} ${t}`)));
   $("w-msg").textContent = (step === 1 && s.link.status === "failed" && s.link.error) || (step === 2 && s.server.error) || "";
-  $("w-body").replaceChildren(...[stepPassword, stepMetaDB, stepServer, stepImport][step](s));
+  $("w-body").replaceChildren(...[stepPassword, stepMetaDB, stepServer, stepImport, stepAdd][step](s).filter(Boolean));
 }
 const stepPassword = () => [h("h3", {}, "Choose a password"), h("p", { class: "muted" }, "It keeps others on your network out of this page."),
   form([field("Password", { type: "password", name: "password", minlength: 8, maxlength: 200, autocomplete: "new-password" }), h("button", { class: "btn primary" }, "Continue")],
@@ -710,24 +717,47 @@ const stepMetaDB = (s) => s.link.status === "waiting"
   ? [h("h3", {}, "Allow it on MetaDB"), h("p", { class: "muted" }, "Check that MetaDB shows this code, then press Allow. This page goes on by itself."), h("p", { class: "code" }, s.link.code), again(s.link.url), button("Start over", () => act(connectFirst), false)]
   : [h("h3", {}, "Connect your MetaDB account"), h("p", { class: "muted" }, "What you watch is saved there. No account yet? You can make one on the page that opens."), button("Connect MetaDB", () => act(connectFirst))];
 function stepServer(s) {
-  const v = s.server, change = (kind) => { w.kind = kind; act(() => post("/api/setup/again")); };
+  const v = s.server, change = (kind) => { w.kind = kind; w.typed = {}; act(() => post("/api/setup/again")); };
+  const app = SERVERS[v.type], open = v.url && h("p", {}, h("a", { class: "btn primary", style: "text-decoration:none", href: v.url, target: "_blank", rel: "noopener" }, `Open ${app}`));
+  if (v.status === "waiting" && v.type !== "plex") return [h("h3", {}, v.url ? `Allow it on ${app}` : `Checking ${app}…`), h("p", { class: "muted" }, v.url ? "Sign in there and enter or check this code. This page goes on by itself." : "A long history can take a minute."),
+    v.code ? h("p", { class: "code" }, v.code) : null, open, button("Cancel", () => change(null), false)];
+  if (v.status === "choose" && v.type !== "plex") return [h("h3", {}, v.question), open,
+    h("div", { class: "choices" }, ...v.servers.map((x) => button(x.name, () => act(() => post("/api/setup/server", { id: x.id })), !open))), button("Cancel", () => change(null), false)];
   if (v.status === "waiting") return [h("h3", {}, "Sign in with Plex"), h("p", { class: "muted" }, "Sign in on the page that opened. This page goes on by itself."), again(v.url), button("Pick another server", () => change(null), false)];
   if (v.address_for) return [h("h3", {}, "Where is your Plex server?"),
     form([field("Address", { type: "url", name: "address", placeholder: "http://192.168.1.10:32400" }), h("button", { class: "btn primary" }, "Connect")], (f) => post("/api/setup/server", { id: v.address_for, ...f })), button("Back", () => change(null), false)];
   if (v.status === "choose") return [h("h3", {}, "Which Plex server?"), h("div", { class: "choices" }, ...v.servers.map((x) => button(x.name, () => act(() => post("/api/setup/server", { id: x.id })))))];
+  const { form: asked, page: where } = s.apps[w.kind] || {};
+  if (asked) return [h("h3", {}, `Connect ${SERVERS[w.kind]}`), where ? h("p", {}, h("a", { href: where, target: "_blank", rel: "noopener" }, `Get it on ${new URL(where).host}`)) : null,
+    form([...asked.map((f) => field(f.required ? f.label : `${f.label} (optional)`, { name: f.key, type: f.key === "url" ? "url" : f.key === "password" ? "password" : "text", autocomplete: "off", required: f.required, value: w.typed[f.key] }, f.hint)),
+      h("button", { class: "btn primary" }, "Connect")], (f) => { w.typed = { ...f, password: "" }; return post("/api/setup/server", { ...f, type: w.kind }); }), button("Back", () => change(null), false)];
   if (w.kind) return [h("h3", {}, `Sign in to ${SERVERS[w.kind]}`), h("p", { class: "muted" }, "With your own account there. The password isn't kept."),
     form([field("Address", { type: "url", name: "url", placeholder: "http://192.168.1.10:8096" }), field("User name", { type: "text", name: "user", autocomplete: "off" }),
       field("Password", { type: "password", name: "password", autocomplete: "off", required: false }), h("button", { class: "btn primary" }, "Sign in")], (f) => post("/api/setup/server", { type: w.kind, ...f })), button("Back", () => change(null), false)];
-  return [h("h3", {}, "Connect your media server"), h("p", { class: "muted" }, "Where do you watch? You can add more later under Settings."),
-    h("div", { class: "choices" }, button("Sign in with Plex", () => act(plexLogin)), ...["jellyfin", "emby", "silo"].map((k) => button(SERVERS[k], () => change(k), false)))];
+  const has = new Set(status.setup ? [] : status.profiles.flatMap((p) => p.sources.map((x) => x.type)));
+  const pick = (k) => button(has.has(k) ? `${SERVERS[k]} ✓` : SERVERS[k], () => change(k), false);
+  return [h("h3", {}, status.setup ? "Connect your media server" : "Connect something"), h("p", { class: "muted" }, status.setup ? "Where do you watch? You can add more later under Settings." : "✓ is connected already. Pick it again to sign in again or change it."),
+    h("div", { class: "choices" }, button(has.has("plex") ? "Sign in with Plex ✓" : "Sign in with Plex", () => act(plexLogin)), ...["jellyfin", "emby", "silo"].map(pick)),
+    h("p", { class: "muted" }, "Or another player or tracker:"), h("div", { class: "choices" }, ...Object.keys(s.apps).map(pick))];
 }
+const connectedTo = (v) => h("p", { class: "msg good", style: "margin-left:0" }, `Connected to ${SERVERS[v.type]}${v.name ? `: ${v.name}` : ""}`);
+const stepAdd = (s) => [connectedTo(s.server), h("h3", {}, status.profiles.length > 1 ? "Whose is it?" : "Add it to Watchlink?"), h("p", { class: "muted" }, "It starts syncing right away."),
+  h("div", { class: "choices" }, ...status.profiles.map((p, i) => button(status.profiles.length > 1 ? p.name : "Add it", () => act(async () => {
+    if (!mayReload()) return;
+    await post("/api/setup/add", { profile: i }); await refresh(); loadConfig();
+  }))), button("Cancel", () => act(() => post("/api/setup/again")), false))];
 function stepImport(s) {
   const start = (v) => act(async () => { await post("/api/setup/finish", { import: v }); clearTimeout(w.timer); await refresh(); });
-  return [h("p", { class: "msg good", style: "margin-left:0" }, `Connected to ${SERVERS[s.server.type]}: ${s.server.name}`), h("h3", {}, "What should it bring in?"),
+  return [connectedTo(s.server), h("h3", {}, "What should it bring in?"),
     h("p", { class: "muted" }, "New plays always sync from now on. This is about what you've already watched."),
     h("div", { class: "choices" }, button("Everything I've watched", () => start("all")), button("Only new plays", () => start("none"), false)),
     form([field("Or since a date", { type: "date", name: "since" }), h("button", { class: "btn" }, "Import since then")], async (f) => { await post("/api/setup/finish", { import: f.since }); await refresh(); }),
-    button("Use another media server", () => act(() => post("/api/setup/again")), false)];
+    button("Use something else", () => act(() => post("/api/setup/again")), false)];
+}
+
+function loadApps() {
+  $("apps").hidden = !status || !status.editable || !!status.setup;
+  if (!$("apps").hidden) loadWizard();
 }
 
 // Connecting a profile to MetaDB: a tab opens on its approval page, and this waits for the answer.
@@ -746,8 +776,9 @@ async function loadConnect() {
   if (connecting && s.status !== "waiting") { clearInterval(connecting); connecting = null; if (s.status === "connected") { refresh(); if (page === "settings") loadConfig(); } }
   else if (!connecting && s.status === "waiting") connecting = setInterval(loadConnect, 2000);
 }
+const mayReload = () => $("configtext").value === loaded || $("configtext").disabled || confirm("Your unsaved changes to config.toml will be lost. Connect anyway?");
 async function connect(i) {
-  if ($("configtext").value !== loaded && !$("configtext").disabled && !confirm("Your unsaved changes to config.toml will be lost. Connect anyway?")) return;
+  if (!mayReload()) return;
   try { await openTab(async () => (await post("/api/connect", { profile: i })).url); await loadConnect(); }
   catch (err) { $("connectmsg").className = "msg bad"; $("connectmsg").textContent = err.message; }
 }
@@ -768,7 +799,7 @@ function show() {
   document.querySelectorAll("main section").forEach((s) => { s.hidden = s.dataset.page !== (LIBRARY[page] ? "library" : page); });
   document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   setMenu(false);
-  refresh().then(() => { if (page === "settings") { loadConfig(); loadConnect(); } });  // after it: they need to know if this is signed in
+  refresh().then(() => { if (page === "settings") { loadConfig(); loadConnect(); loadApps(); } });  // after it: they need to know if this is signed in
 }
 function setMenu(open) { document.body.classList.toggle("open", open); $("menu").setAttribute("aria-expanded", String(open)); }
 $("menu").addEventListener("click", () => setMenu(!document.body.classList.contains("open")));

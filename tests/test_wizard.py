@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 import urllib.error
@@ -64,12 +65,71 @@ class Wizard(unittest.TestCase):
         self.assertFalse(wizard.claimable())
         self.assertEqual(self.post("/api/setup/password", {"password": "longpassword"})[0], 403)
 
+    def app(self, connect, until):
+        """Connects Nuvio with this in place of the real thing, until setup says `until`."""
+        with mock.patch.object(wizard.sources, "connect", connect):
+            wizard.app_start("nuvio", {"email": "a", "password": "hunter2"})
+            for _ in range(200):
+                if wizard.SERVER["status"] == until:
+                    return
+                time.sleep(.02)
+        self.fail(wizard.SERVER)
+
+    def test_apps(self):
+        def connect(kind, given, show, pick, wait):
+            return {"type": kind, "profile": pick("Which?", {"1": "Jay", "2": "Sam"}), "refresh_token": "tok"}
+        link.write(link.with_value(link.raw_config()[0], 0, "metadb_api_key", "mdb_x"))
+        with mock.patch.object(wizard.sources, "connect", connect):
+            wizard.app_start("nuvio", {})
+            while wizard.state()["server"]["status"] != "choose":
+                time.sleep(.02)
+            self.assertEqual(wizard.state()["server"]["servers"], [{"id": "1", "name": "Jay"}, {"id": "2", "name": "Sam"}])
+            self.assertRaises(ValueError, wizard.app_answer, "3")
+            wizard.app_answer("2")
+            while wizard.SERVER["status"] != "ready":
+                time.sleep(.02)
+        self.assertNotIn("tok", json.dumps(wizard.state()["server"]))
+        self.assertIsNone(ui.save_config(wizard.finished("all")), "an app alone is enough to start with")
+        nuvio = {"type": "nuvio", "profile": "2", "refresh_token": "tok"}
+        self.assertEqual(bot.CURRENT["cfg"]["profiles"][0]["sources"], [nuvio])
+        # Later, under Settings: another one next to it, and the same server again in its own place.
+        for url, token, n in (("http://plex:32400", "tok", 2), ("http://plex:32400", "new", 2), ("http://other:32400", "x", 3)):
+            wizard.set_server(status="ready", type="plex", source={"type": "plex", "url": url, "token": token})
+            self.assertIsNone(ui.save_config(wizard.added(0)))
+            self.assertEqual(len(bot.CURRENT["cfg"]["profiles"][0]["sources"]), n)
+        self.assertEqual(bot.CURRENT["cfg"]["profiles"][0]["sources"][1]["token"], "new")
+        self.assertRaises(ValueError, wizard.added, 7)
+        self.assertRaises(ValueError, wizard.added, None)
+
+    def test_apps_that_fail(self):
+        def wrong(*_):
+            raise ValueError("Nuvio didn't accept that.")
+
+        def crash(*_):
+            raise RuntimeError("boom")
+
+        def bad_page(kind, given, show, pick, wait):
+            show("javascript:alert(1)", "X")
+        for connect, said in ((wrong, "didn't accept"), (crash, "The logs say more"), (bad_page, "bad address")):
+            self.app(connect, "failed")
+            self.assertIn(said, wizard.state()["server"]["error"])
+            self.assertNotIn("hunter2", json.dumps(wizard.SERVER))
+
+        def slow(kind, given, show, pick, wait):
+            show("https://x", "C")
+            wait(.1)
+            return {"type": kind}
+        self.app(slow, "waiting")
+        wizard.set_server(status="idle")  # Cancel
+        time.sleep(.3)
+        self.assertEqual(wizard.SERVER["status"], "idle")
+
     def test_finish(self):
         link.write(link.with_value(link.raw_config()[0], 0, "metadb_api_key", "mdb_x"))
         self.assertRaises(ValueError, wizard.finished, "all")  # no media server yet
         wizard.set_server(status="ready", type="plex", source=PLEX)
         self.assertRaises(ValueError, wizard.finished, "soon")
-        self.assertNotIn("tok", json.dumps(wizard.state()), "tokens aren't shown")
+        self.assertNotIn("tok", json.dumps(wizard.state()["server"]), "tokens aren't shown")
         self.assertIsNone(ui.save_config(wizard.finished("none")))
         p = bot.CURRENT["cfg"]["profiles"][0]
         self.assertEqual((p["import"], p["sources"]), ("none", [PLEX]))
@@ -90,7 +150,7 @@ class Wizard(unittest.TestCase):
         text = '[[profiles]]\nname = "a"\n[[profiles]]\nname = "b"\n\n  [[ profiles.sources ]]\n  type = "simkl"\n  client_id = "old"\n  access_token = "old"\n  ratings = false\n\n# mine\n'
         link.write(text)
         new = {"type": "simkl", "client_id": "c", "access_token": "t"}
-        with mock.patch.object(bot.sources, "connect", lambda service: new), mock.patch.dict(os.environ, {"PUID": ""}), mock.patch("builtins.print") as said:
+        with mock.patch.object(bot.sources, "connect", lambda service, *_: new), mock.patch.dict(os.environ, {"PUID": ""}), mock.patch("builtins.print") as said:
             for who in ("b", "a"):
                 with mock.patch("builtins.input", lambda _: who):
                     bot.connect("simkl")

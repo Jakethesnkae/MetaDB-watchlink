@@ -289,10 +289,41 @@ class Sources(unittest.TestCase):
         self.assertEqual([(i["ids"], i["name"], i.get("numbering")) for i in items[500:]], [({"imdb": "tt0388629"}, "One Piece", None), ({"kitsu": "12"}, None, "anidb"), ({"imdb": "tt0089881"}, "Ran", None)])
         self.assertEqual(brief(items[500:]), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "tv", 1, 5, None, "2026-11-02"), ("watchlist", "movie", None, None, None, "2026-11-04")])
 
-    def test_nuvio_sign_in(self):
-        call, _ = answers([("grant_type=password", {"access_token": "a", "refresh_token": "r"}), ("sync_pull_profiles", [{"profile_index": 1, "name": "Jay"}, {"profile_index": 2, "name": "Sam"}])])
-        with mock.patch.object(sources, "call", call), mock.patch("getpass.getpass", return_value="secret"), mock.patch("builtins.input", side_effect=["a@b.c", "2"]):
-            self.assertEqual(sources.connect("nuvio"), {"type": "nuvio", "profile": "2", "refresh_token": "r"})
+    def connect(self, service, given, routes, picked=None):
+        shown = []
+        call, _ = answers(routes)
+        with mock.patch.object(sources, "call", call), mock.patch.dict(sources.ACCESS, clear=True), mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"):
+            src = sources.connect(service, given, lambda url, code: shown.append((url, code)), lambda q, options, url=None: shown.append((url, options)) or picked, lambda s: None)
+        return src, shown
+
+    def test_connect(self):
+        """What's typed in, or the sign-in's answer, as it goes into config.toml, once the app has answered."""
+        src, _ = self.connect("tautulli", {"url": " http://t:8181/ ", "api_key": " k "}, [("get_history", {"response": {"result": "success", "data": {"data": []}}})])
+        self.assertEqual(src, {"type": "tautulli", "url": "http://t:8181", "api_key": "k", "user": ""})
+        session = ("auth/v1/token", {"access_token": "a", "refresh_token": "r"})
+        src, shown = self.connect("nuvio", {"email": "a@b.c", "password": " secret "}, [session, ("sync_pull_profiles", [{"profile_index": 1, "name": "Jay"}, {"profile_index": 2, "name": "Sam"}]), ("sync_pull", [])], "2")
+        self.assertEqual((src, shown), ({"type": "nuvio", "profile": "2", "refresh_token": "r"}, [(None, {"1": "Jay", "2": "Sam"})]))
+        pins = iter([{}, {"access_token": "t"}])
+        src, shown = self.connect("simkl", {"client_id": "c"}, [("/oauth/pin/", lambda u, p, b: next(pins)), ("/oauth/pin", {"user_code": "ABC"}), ("simkl", {})])
+        self.assertEqual((src, shown), ({"type": "simkl", "client_id": "c", "access_token": "t"}, [("https://simkl.com/pin", "ABC")]))
+        src, _ = self.connect("tmdb", {"read_token": "r"}, [("auth/access_token", {"account_id": "u", "access_token": "t"}), ("request_token", {"request_token": "q"}), ("/4/account", {"results": [], "total_pages": 1})])
+        self.assertEqual(src, {"type": "tmdb", "account_id": "u", "access_token": "t"})
+
+    def test_connect_says_what_is_wrong(self):
+        def fail(e):
+            def reply(*_):
+                raise e
+            return reply
+        typed = {"url": "http://t", "api_key": "k"}
+        for given, error, said in ((typed, sources.urllib.error.HTTPError("", 401, "", {}, None), "didn't accept"), (typed, sources.urllib.error.URLError("no route"), "Can't reach Tautulli"),
+                                   (typed, json.JSONDecodeError("", "<html>", 0), "didn't answer like Tautulli"), (typed, KeyError("x"), "didn't answer like Tautulli"),
+                                   ({"url": "file:///etc/passwd", "api_key": "k"}, None, "address looks like"), ({"url": "http://t"}, None, "Fill in: API key")):
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                self.connect("tautulli", given, [("t", fail(error))])
+
+    def test_forms(self):
+        for service in sources.NEEDS:
+            self.assertTrue(sources.form(service) and sources.NAMES[service] and sources.FETCH[service])
 
 
 class Sending(unittest.TestCase):

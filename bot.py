@@ -8,7 +8,7 @@ from its built-in metadata, else the title and year; and each episode's air date
 whatever the server's numbering. The first run imports your history (all of it, from a
 date, or none); after that it checks for new plays every few minutes. Settings: config.toml (see
 config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing;
-`connect simkl|tmdb|stremio|punchplay|nuvio` signs in once and prints the settings to paste.
+`connect simkl` (or any other app) asks for what it needs and puts it in config.toml, as the web UI's Settings do.
 """
 
 import http.client
@@ -953,6 +953,8 @@ def first_config():
 
 def connect(service):
     """Signs in to a tracker and puts it in config.toml, in place of an earlier sign-in to the same one."""
+    if service not in sources.NEEDS:
+        raise SystemExit("connect: " + ", ".join(sources.NEEDS))
     sys.modules.setdefault("bot", sys.modules[__name__])
     import link
     import wizard
@@ -964,7 +966,24 @@ def connect(service):
     who = names[0] if len(names) == 1 else input(f"Whose is it? ({', '.join(names)}): ").strip()
     if who not in names:
         raise SystemExit(f"There's no profile called {who!r} in {CONFIG}.")
-    source = sources.connect(service)
+    import getpass
+    given = {f["key"]: (getpass.getpass if f["key"] in ("password", "token", "api_key", "read_token") else input)(
+        f"{f['label']}{' (' + f['hint'] + ')' if f['hint'] else ''}{'' if f['required'] else ', or just Enter'}: ") for f in sources.form(service)}
+
+    def pick(question, options, url=None):
+        if url:
+            print(f"Open {url}")
+        if len(options) == 1:
+            input(f"{question}, then press Enter.")
+            return next(iter(options))
+        got = input(f"{question} " + ", ".join(f"{k} = {v}" for k, v in options.items()) + ": ").strip()
+        if got not in options:
+            raise ValueError("That isn't one of them.")
+        return got
+    try:
+        source = sources.connect(service, given, lambda url, code: print(f"Open {url} and enter or check this code: {code}"), pick, time.sleep)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     link.write(wizard.with_source(link.raw_config()[0], source, names.index(who)))
     print(f"Saved in {CONFIG}. Restart Watchlink to start syncing it.")
 
