@@ -27,6 +27,8 @@ MetaDB counts by TMDB's seasons, but servers number episodes their own way: TheT
 * **The air date**, usually the same in every database: the TMDB episode that aired that day.
 * **The episode's title**, when neither of those finds it: the one TMDB episode with the same title.
 
+If your files are numbered by one of TheTVDB's orders, that order goes first and the air date backs it up. Otherwise the air date goes first, then TheTVDB's aired order (unless your server numbers by TMDB).
+
 **Anime fallback:** for anime only, when none of them places an episode, AniBridge's hand-checked episode mappings are tried. They're downloaded when Watchlink starts and once a day.
 
 ## See how everything was matched
@@ -80,6 +82,10 @@ After an update from a version without this list, Watchlink fills it in by itsel
 | An episode that hasn't aired yet on TMDB | Not aired yet: it isn't sent, or offered when you match by hand. Watchlink sends it by itself once it has aired |
 | An episode TMDB doesn't list yet (a new season) | Not counted, rather than marking the show finished |
 | A title with a suffix ("The Office (US)") | Searched without it |
+| Two shows with the same name and no year | The air date decides; if neither aired then, skipped |
+| Same movie title twice and no year | Skipped |
+| No air date and no TheTVDB order | Your server's numbering, if TMDB has that episode |
+| An anime episode AniBridge says has no TMDB counterpart | Can't be counted |
 | Deleted from your server | Found by title if it can be proven, else skipped |
 | Watched again, or sent twice | Changes nothing |
 
