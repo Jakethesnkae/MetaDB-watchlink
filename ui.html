@@ -131,7 +131,7 @@
   .steps, .pitch, .wire { display: none; }
   body.setting-up { --stage: #f6b23c; --ink: #16100a; background: #0c1120; }
   body.setting-up :is(.side nav, .side footer, .top, .stats, #profiles, #latest), body.setting-up .setup > h2 { display: none; }
-  body.setting-up .side { width: clamp(340px, 40vw, 600px); padding: clamp(28px, 4vw, 56px); color: var(--ink); border: 0; overflow: hidden;
+  body.setting-up .side { width: clamp(340px, 40vw, 600px); padding: clamp(28px, 4vw, 56px); color: var(--ink); border: 0; overflow: hidden auto;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='10 10 28 28'%3E%3Cpath fill='%23000' fill-opacity='.07' d='M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z'/%3E%3C/svg%3E") right -24% bottom -14% / 92% no-repeat var(--stage); }
   body.setting-up[style*="--stage"] .side { transition: background-color .45s ease; }  /* on picking an app, not on opening the page */
   body.setting-up .wrap { margin-left: clamp(340px, 40vw, 600px); }
