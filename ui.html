@@ -127,9 +127,39 @@
   .head h2 { margin: 0; }
   .setup { border-color: rgba(246, 178, 60, .55); }
   .setup h2 { color: #f6b23c; }
-  .steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 0; margin: 0 0 18px; color: var(--muted); font-size: 14px; }
-  .steps li.done { color: var(--ok); } .steps li[aria-current] { color: var(--text); font-weight: 600; }
-  #w-body { max-width: 60ch; } #w-body h3 { margin: 0 0 4px; font-size: 18px; } #w-body p { margin: 0 0 14px; }
+  /* Setup takes the whole page: its steps where the menu is, and nothing else to look at. */
+  .steps { display: none; }
+  body.setting-up :is(.side nav, .top, .stats, #profiles, #latest) { display: none; }
+  body.setting-up .steps { display: block; list-style: none; margin: 0; padding: 0 8px; counter-reset: step; color: var(--muted); }
+  .steps li { position: relative; display: flex; gap: 12px; align-items: center; padding-bottom: 26px; counter-increment: step; }
+  .steps li::before { content: counter(step); flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--side); font-size: 13px; z-index: 1; }
+  .steps li:not(:last-child)::after { content: ""; position: absolute; left: 13.5px; top: 28px; bottom: 0; border-left: 1px solid var(--line); }
+  .steps li.done::before { content: "✓"; color: var(--accent-text); background: var(--accent); border-color: var(--accent); } .steps li.done::after { border-color: var(--accent); }
+  .steps li[aria-current] { color: var(--text); font-weight: 600; } .steps li[aria-current]::before { border-color: var(--accent); color: var(--accent); }
+  body.setting-up main { padding: clamp(28px, 9vh, 88px) clamp(20px, 7vw, 96px) 48px; }
+  body.setting-up .setup { background: none; border: 0; padding: 0; max-width: 780px; margin: 0; }
+  body.setting-up .setup > h2, #w-at { display: none; }
+  body.setting-up #w-body { max-width: none; } body.setting-up #w-body h3 { font-size: clamp(24px, 3.2vw, 32px); line-height: 1.2; letter-spacing: -.025em; margin-bottom: 8px; }
+  body.setting-up #setup-hand { margin-top: 36px; }
+  /* The link being made: where you watch, and MetaDB. */
+  .wire { display: none; } body.setting-up .wire { display: flex; align-items: center; max-width: 300px; margin-bottom: 34px; }
+  .wire .mark { width: 60px; height: 60px; border-radius: 16px; font-size: 21px; } .wire .mark.none { background: none; border: 1.5px dashed var(--line); }
+  .wire svg { flex: none; width: 60px; height: 60px; opacity: .35; filter: grayscale(1); } .wire.on svg { opacity: 1; filter: none; }
+  .wire i { flex: 1; height: 2px; background: repeating-linear-gradient(90deg, var(--line) 0 7px, transparent 7px 14px); }
+  .wire.going i { background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 14px); animation: wire .7s linear infinite; } .wire.made i { background: var(--accent); }
+  @keyframes wire { to { background-position: 14px 0; } }
+  @media (prefers-reduced-motion: reduce) { .wire.going i { animation: none; } }
+  .mark { --c: var(--muted); flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; font-weight: 700; font-size: 14px; color: var(--c); background: color-mix(in srgb, var(--c) 17%, transparent); }
+  .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 2px 6px; margin: 0 -8px 22px; }
+  #w-body .apps:first-of-type { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .app { display: flex; gap: 12px; align-items: center; padding: 8px; text-align: left; cursor: pointer; background: none; border: 0; border-radius: 10px; }
+  .app:hover:not(:disabled) { background: var(--panel2); } .app:disabled { opacity: .5; cursor: default; }
+  .app b, .app small { display: block; line-height: 1.35; } .app small { color: var(--muted); font-size: 12.5px; } .app .yes { color: var(--ok); }
+  #w-body h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .ways { display: grid; gap: 8px; max-width: 460px; margin-bottom: 20px; }
+  .way { padding: 14px 16px; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .way:hover:not(:disabled) { border-color: var(--accent); } .way:disabled { opacity: .5; } .way b, .way small { display: block; } .way small { color: var(--muted); font-size: 13.5px; }
+  #w-body { max-width: 780px; } #w-body h3 { margin: 0 0 4px; font-size: 18px; } #w-body p { margin: 0 0 14px; }
   #w-body .form { flex-direction: column; align-items: stretch; max-width: 340px; gap: 12px; margin-bottom: 14px; }
   #w-body .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   #w-body input[type=date] { color-scheme: dark; }
@@ -139,6 +169,8 @@
   [hidden] { display: none !important; }
 
   @media (max-width: 900px) {
+    body.setting-up .setup > h2 { display: flex; margin-bottom: 26px; } body.setting-up #w-at { display: inline; }
+    .apps { grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); }
     .link .body { padding-left: 0; } .link td, .link th { min-width: 0; padding: 8px 4px; font-size: 12.5px; } .link th { font-size: 10px; letter-spacing: 0; } .link td .badge { white-space: normal; padding: 1px 7px; } .link td select { max-width: 100%; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -157,7 +189,7 @@
 <body>
 <aside class="side" id="side" aria-label="Menu">
   <div class="brand">
-    <svg width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="MetaDB"><rect width="48" height="48" rx="10" fill="#0e1016"/><rect x=".5" y=".5" width="47" height="47" rx="9.5" fill="none" stroke="#2a3142"/><path fill="#f6b23c" d="M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z"/></svg>
+    <svg id="brandmark" width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="MetaDB"><rect width="48" height="48" rx="10" fill="#0e1016"/><rect x=".5" y=".5" width="47" height="47" rx="9.5" fill="none" stroke="#2a3142"/><path fill="#f6b23c" d="M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z"/></svg>
     <div><b class="wordmark">Meta<span>DB</span></b><small>Watchlink</small></div>
   </div>
   <nav>
@@ -174,6 +206,7 @@
     <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
     <a href="#about" data-page="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>About</a>
   </nav>
+  <ol class="steps" id="w-steps" aria-label="Setup"></ol>
   <footer>MetaDB Watchlink <span id="version"></span>
     <button class="btn small" id="signout" type="button" hidden>Sign out</button></footer>
 </aside>
@@ -193,9 +226,9 @@
   <main>
     <section data-page="dashboard">
       <div class="panel setup" id="setup" hidden>
-        <h2>Set up Watchlink</h2>
+        <h2>Set up Watchlink <small id="w-at"></small></h2>
         <div id="wizard" hidden>
-          <ol class="steps" id="w-steps"></ol>
+          <div class="wire" id="w-wire" aria-hidden="true"></div>
           <div id="w-body"></div>
           <p id="w-msg" class="msg bad" role="alert" style="margin-left:0"></p>
         </div>
@@ -212,7 +245,7 @@
         <div class="stat"><span>Next sync</span><b id="n-next">–</b></div>
       </div>
       <div id="profiles"></div>
-      <div class="panel"><h2>Latest <small>the last 8 plays</small></h2><div id="recent"></div></div>
+      <div class="panel" id="latest"><h2>Latest <small>the last 8 plays</small></h2><div id="recent"></div></div>
     </section>
 
     <section data-page="library" hidden>
@@ -316,6 +349,13 @@ const $ = (id) => document.getElementById(id);
 const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchanged: "Kept", not_counted: "Not counted", unaired: "Not aired yet", uncountable: "Can't be counted", skipped: "Skipped", preview: "Preview" };
 const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo", tautulli: "Tautulli", tracearr: "Tracearr", kodi: "Kodi", stremio: "Stremio",
   simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList", tofa: "Tofa", floppy: "Floppy", scrob: "Scrob", punchplay: "PunchPlay", nuvio: "Nuvio" };
+// How each app looks in the list and what it brings in. Its own two letters, not its logo.
+const APPS = {
+  "Media servers": { plex: ["#e5a00d", "As you watch"], jellyfin: ["#a78bfa", "As you watch"], emby: ["#52b54b", "As you watch"], silo: ["#60a5fa", "As you watch"] },
+  "Players and monitors": { stremio: ["#8b7cf6", "History, library"], nuvio: ["#a3e635", "History, library"], kodi: ["#17b2e7", "History, ratings"], tofa: ["#f472b6", "History, watchlist"], tautulli: ["#e8a33d", "Plex history"], tracearr: ["#38bdf8", "Server history"] },
+  Trackers: { simkl: ["#e5e7eb", "History, ratings, watchlist"], anilist: ["#3db4f2", "Progress, scores, planning"], myanimelist: ["#7c9cf0", "Progress, scores, planning"], kitsu: ["#f97352", "Progress, ratings, planning"], mdblist: ["#5aa9fa", "History, ratings, watchlist"],
+    tmdb: ["#21d07a", "Ratings, watchlist"], publicmetadb: ["#f59e0b", "History, watchlist"], flicklist: ["#f87171", "History, ratings, watchlist"], floppy: ["#c084fc", "History, ratings, planning"], scrob: ["#fb7185", "History, ratings, watchlist"], punchplay: ["#fb923c", "History, ratings, planning"] } };
+const LOOKS = Object.assign({}, ...Object.values(APPS));
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
 const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
 let status = null, filter = "", page = "dashboard", titleId = "", gridAt = 0, matches = [], unplaced = [], links = [];
@@ -379,6 +419,7 @@ function renderStatus() {
     $("wizard").hidden = !guided;
     if (guided) loadWizard();
   }
+  document.body.classList.toggle("setting-up", !!s.setup && (s.editable || s.claimable) && page === "dashboard");
   $("signout").hidden = !s.editable;
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
   for (const id of ["sync", "preview"]) {
@@ -697,7 +738,7 @@ async function loadWizard() {
   const connected = !!s && !!s.link.profiles[0] && s.link.profiles[0].connected, adding = !status.setup, ready = !!s && s.server.status === "ready";
   const step = adding ? (ready ? 4 : 2) : !s ? 0 : !connected ? 1 : ready ? 3 : 2;
   $(adding ? "apps" : "setup").insertBefore($("wizard"), adding ? null : $("setup-hand"));
-  $("wizard").hidden = false; $("w-steps").hidden = adding;
+  $("wizard").hidden = false;
   if (ready) { w.kind = null; w.typed = {}; }  // that one's done: what comes next starts at the list
   const waiting = (step === 1 && s.link.status === "waiting") || (step === 2 && s.server.status === "waiting");
   clearTimeout(w.timer);
@@ -705,12 +746,19 @@ async function loadWizard() {
   const now = JSON.stringify([step, w.kind, s]);
   if (now === w.shown) return;  // unchanged: don't touch what's being typed
   w.shown = now;
-  $("w-steps").replaceChildren(...["Password", "MetaDB", "Media server or app", "Import"].map((t, i) =>
-    h("li", { class: i < step ? "done" : null, "aria-current": i === step ? "step" : null }, `${i < step ? "✓" : `${i + 1}.`} ${t}`)));
+  $("w-steps").replaceChildren(...["Choose a password", "Connect MetaDB", "Pick where you watch", "Choose what to import"].map((t, i) =>
+    h("li", { class: i < step ? "done" : null, "aria-current": i === step ? "step" : null }, t)));
+  $("w-at").textContent = `Step ${step + 1} of 4`;
+  const kind = step < 2 ? null : w.kind || (s.server.status !== "idle" && s.server.type);
+  $("w-wire").className = `wire${connected ? " on" : ""}${waiting ? " going" : ready ? " made" : ""}`;
+  $("w-wire").replaceChildren(kind ? mark(kind) : h("span", { class: "mark none" }), h("i"), $("brandmark").cloneNode(true));
+  $("w-wire").lastChild.removeAttribute("id");
   $("w-msg").textContent = (step === 1 && s.link.status === "failed" && s.link.error) || (step === 2 && s.server.error) || "";
   $("w-body").replaceChildren(...[stepPassword, stepMetaDB, stepServer, stepImport, stepAdd][step](s).filter(Boolean));
 }
-const stepPassword = () => [h("h3", {}, "Choose a password"), h("p", { class: "muted" }, "It keeps others on your network out of this page."),
+const mark = (k) => h("span", { class: "mark", style: `--c:${LOOKS[k][0]}`, "aria-hidden": "true" }, SERVERS[k].slice(0, 2));
+const way = (title, what, onclick) => h("button", { class: "way", type: "button", onclick }, h("b", {}, title), h("small", {}, what));
+const stepPassword = () => [h("h3", {}, "Choose a password"), h("p", { class: "muted" }, "Watchlink brings what you watch to MetaDB. The password keeps others on your network out of it."),
   form([field("Password", { type: "password", name: "password", minlength: 8, maxlength: 200, autocomplete: "new-password" }), h("button", { class: "btn primary" }, "Continue")],
     async (f) => { await post("/api/setup/password", f); await refresh(); })];
 const stepMetaDB = (s) => s.link.status === "waiting"
@@ -735,10 +783,10 @@ function stepServer(s) {
     form([field("Address", { type: "url", name: "url", placeholder: "http://192.168.1.10:8096" }), field("User name", { type: "text", name: "user", autocomplete: "off" }),
       field("Password", { type: "password", name: "password", autocomplete: "off", required: false }), h("button", { class: "btn primary" }, "Sign in")], (f) => post("/api/setup/server", { type: w.kind, ...f })), button("Back", () => change(null), false)];
   const has = new Set(status.setup ? [] : status.profiles.flatMap((p) => p.sources.map((x) => x.type)));
-  const pick = (k) => button(has.has(k) ? `${SERVERS[k]} ✓` : SERVERS[k], () => change(k), false);
-  return [h("h3", {}, status.setup ? "Connect your media server" : "Connect something"), h("p", { class: "muted" }, status.setup ? "Where do you watch? You can add more later under Settings." : "✓ is connected already. Pick it again to sign in again or change it."),
-    h("div", { class: "choices" }, button(has.has("plex") ? "Sign in with Plex ✓" : "Sign in with Plex", () => act(plexLogin)), ...["jellyfin", "emby", "silo"].map(pick)),
-    h("p", { class: "muted" }, "Or another player or tracker:"), h("div", { class: "choices" }, ...Object.keys(s.apps).map(pick))];
+  const pick = (k) => h("button", { class: "app", type: "button", "data-app": k, onclick: () => k === "plex" ? act(plexLogin) : change(k) }, mark(k),
+    h("span", {}, h("b", {}, SERVERS[k]), has.has(k) ? h("small", { class: "yes" }, "✓ Connected") : h("small", {}, LOOKS[k][1])));
+  return [status.setup ? h("h3", {}, "Where do you watch?") : null, h("p", { class: "muted" }, status.setup ? "Pick one to start with. You can add the rest later under Settings." : "Pick one to connect it. Pick a connected one to sign in again or change it."),
+    ...Object.entries(APPS).flatMap(([group, apps]) => [h("h4", {}, group), h("div", { class: "apps" }, ...Object.keys(apps).map(pick))])];
 }
 const connectedTo = (v) => h("p", { class: "msg good", style: "margin-left:0" }, `Connected to ${SERVERS[v.type]}${v.name ? `: ${v.name}` : ""}`);
 const stepAdd = (s) => [connectedTo(s.server), h("h3", {}, status.profiles.length > 1 ? "Whose is it?" : "Add it to Watchlink?"), h("p", { class: "muted" }, "It starts syncing right away."),
@@ -749,8 +797,8 @@ const stepAdd = (s) => [connectedTo(s.server), h("h3", {}, status.profiles.lengt
 function stepImport(s) {
   const start = (v) => act(async () => { await post("/api/setup/finish", { import: v }); clearTimeout(w.timer); await refresh(); });
   return [connectedTo(s.server), h("h3", {}, "What should it bring in?"),
-    h("p", { class: "muted" }, "New plays always sync from now on. This is about what you've already watched."),
-    h("div", { class: "choices" }, button("Everything I've watched", () => start("all")), button("Only new plays", () => start("none"), false)),
+    h("p", { class: "muted" }, "New plays always sync. This is about what you've already watched."),
+    h("div", { class: "ways" }, way("Everything I've watched", "Your whole history, each play on the day you watched it.", () => start("all")), way("Only new plays", "Skip the past and start from now.", () => start("none"))),
     form([field("Or since a date", { type: "date", name: "since" }), h("button", { class: "btn" }, "Import since then")], async (f) => { await post("/api/setup/finish", { import: f.since }); await refresh(); }),
     button("Use something else", () => act(() => post("/api/setup/again")), false)];
 }

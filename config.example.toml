@@ -38,8 +38,8 @@ import = "all"
 #                             # Leave it out if unsure: air dates still match. (Plex says this itself.)
 
 # Players, monitors and trackers: history, and where the service has them, ratings and watchlist. Remove the # in
-# front of the ones you use. Sign-ins that need a browser: docker exec -it metadb-watchlink python bot.py connect simkl
-# (or tmdb, or stremio) signs in and adds it here by itself. Trakt isn't here: MetaDB connects to it itself (Settings).
+# front of the ones you use. Easier: the web UI's Settings → Apps, or docker exec -it metadb-watchlink python bot.py
+# connect simkl (or any other one), which ask for what's needed and add it here. Trakt isn't here: MetaDB connects to it itself (Settings).
 #  [[profiles.sources]]
 #  type = "tautulli"          # Plex history, kept by Tautulli
 #  url = "http://192.168.1.10:8181"
