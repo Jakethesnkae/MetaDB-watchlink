@@ -86,6 +86,23 @@ import = "all"
 #  [[profiles.sources]]
 #  type = "flicklist"         # history, ratings, watchlist
 #  api_key = ""               # flicklist.tv → Settings → Developer → a key with the read scope (fs_live_…)
+#  [[profiles.sources]]
+#  type = "tofa"              # history and watchlist
+#  url = ""                   # your server's own address, not tofa.tv
+#  api_key = ""               # Admin → Settings → API → a key, Read only
+#  profile = ""               # a household profile's ID, if not the key owner's own
+#  [[profiles.sources]]
+#  type = "floppy"            # history, ratings, Planning
+#  url = ""
+#  api_key = ""               # Settings → Access & Tokens → API Token
+#  [[profiles.sources]]
+#  type = "scrob"             # history, ratings, watchlist
+#  url = "http://192.168.1.10:7330"
+#  api_key = ""               # Connections → API Key
+#  [[profiles.sources]]
+#  type = "punchplay"         # history, ratings, Planning
+#  client_id = ""             # punchplay.tv/developers → new app
+#  refresh_token = ""         # python bot.py connect punchplay
 
 # Another person on the same servers:
 # [[profiles]]

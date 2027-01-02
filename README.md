@@ -3,7 +3,7 @@
 Keeps your [MetaDB](https://metadb.net) watch history in step with your media servers. Watch something on **Plex, Emby, Jellyfin or Silo**, and a few minutes later it's marked watched on MetaDB: movies as watched, shows as "episodes watched", with the date you watched them.
 
 - **Plex, Emby, Jellyfin and Silo**, as many servers as you like
-- **Players, monitors and trackers too**: Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB and FlickList, with their ratings and watchlists where they keep them (see "Other sources")
+- **Players, monitors and trackers too**: Tofa, Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob and PunchPlay, with their ratings and watchlists where they keep them (see "Other sources")
 - **History import** on the first run: everything, from a date, or nothing
 - **Keeps syncing** new plays every few minutes after that
 - **Several people**: one profile per person, each to their own MetaDB account
@@ -170,6 +170,10 @@ Everything comes into MetaDB; nothing is written back to these services. `config
 | TMDB | ratings, watchlist (TMDB keeps no history) | `account_id`, `access_token`: `python bot.py connect tmdb` |
 | PublicMetaDB | history, watchlist | `api_key` (`pm-…`) |
 | FlickList | history, ratings, watchlist | `api_key` with the read scope (`fs_live_…`) |
+| Tofa | history, watchlist | `url` (your server's own address), `api_key` (Read only is enough); `profile` only for another household profile |
+| Floppy | history, ratings, Planning | `url`, `api_key` (Settings → Access & Tokens) |
+| Scrob | history, ratings, watchlist | `url`, `api_key` (Connections → API Key) |
+| PunchPlay | history, ratings, Planning | `client_id` (a free app at punchplay.tv/developers), `refresh_token`: `python bot.py connect punchplay` |
 
 `connect` signs in once and saves it in your config: run `docker exec -it metadb-watchlink python bot.py connect simkl`, then restart the container. Passwords are never stored (Stremio's is swapped for its key; Kodi's web server login is the exception, so use `${KODI_PASSWORD}`).
 
@@ -177,7 +181,7 @@ Everything comes into MetaDB; nothing is written back to these services. `config
 - **Ratings:** the newer one wins. A rating you make on MetaDB after the tracker's is kept. A score a service doesn't date (Kodi, anime trackers) is sent once, and again when you change it. MetaDB's API dates a rating, and a watchlist entry, when it's saved: imported ones show today's date on MetaDB, unlike plays, which keep theirs.
 - **Watchlist:** added as on MetaDB's own Trakt import, never for a title you're already watching or have watched. Removing it on the service doesn't remove it on MetaDB.
 - **Trakt** isn't a Watchlink source: MetaDB connects to Trakt itself (Settings → Trakt) and brings in history, ratings and watchlist every hour.
-- **Not supported:** Sofa Time, Movie Paradise and Bingebase have no public API. PunchPlay has no personal API key (its API is for apps that sign in with OAuth). Nuvio, Floppy and Scrob don't document how to read your history. WeTrakr's public API isn't out yet. Tofa wasn't found; it's left out until there's a link to it.
+- **Not supported:** Sofa Time has no public API. BingeBase and Movie Paradise only let in apps they have approved. WeTrakr gives out keys on request. Nuvio has an API, but signing in takes your Nuvio email and password. Sonarr and Radarr don't know what you've watched.
 
 ### The matcher
 

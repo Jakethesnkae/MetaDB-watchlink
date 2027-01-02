@@ -209,6 +209,66 @@ class Sources(unittest.TestCase):
         self.assertEqual(brief(items), [("watched", "movie", None, None, None, "2025-01-01"), ("watched", "tv", 1, 1, None, "2025-01-02"),
                                         ("rating", "tv", None, None, 9.0, "2025-01-03"), ("watchlist", "movie", None, None, None, "2025-01-04")])
 
+    def test_tofa(self):
+        state = {"items": [{"media_file_id": "f1", "completed": True, "completed_at": "2026-11-02T00:00:00Z"},
+                           {"media_file_id": "f2", "completed": True, "completed_at": None, "last_watched_at": "2026-11-03T00:00:00Z"},
+                           {"media_file_id": "f3", "completed": True, "completed_at": "2020-01-01T00:00:00Z"}], "next_after": None}
+        files = {"1": [{"items": [{"media_file_id": "f9", "media_type": "movie"}], "next_after": "f9"},
+                       {"items": [{"media_file_id": "f1", "media_type": "movie", "title": "Heat", "tmdb_id": 949, "imdb_id": "tt0113277", "tvdb_id": None},
+                                  {"media_file_id": "f3", "media_type": "movie", "title": "Old", "tmdb_id": 1}], "next_after": None}],
+                 "2": [{"items": [{"media_file_id": "f2", "media_type": "tv", "title": "Andor", "tmdb_id": 83867, "season_number": 1, "episode_number": 4, "tmdb_episode_id": 7}], "next_after": None}]}
+        items, seen = self.run_source("tofa", {"url": "http://tofa:1/", "api_key": "k"}, [
+            ("/users/me/watch-state", state), ("/users/me/watchlist", {"items": [{"media_type": "movie", "tmdb_id": 11645, "title": "Ran", "year": 1985, "added_at": "2026-11-04T00:00:00Z"}], "total_pages": 1}),
+            ("/api/v1/libraries", [{"id": "1", "media_type": "movie"}, {"id": "2", "media_type": "tv"}, {"id": "3", "media_type": "other"}]),
+            ("/media/files", lambda u, p, b: files[p["library_id"]][1 if p.get("after") else 0])], since=T("2026-01-01"), undated=False)
+        self.assertEqual(brief(items), [("watched", "movie", None, None, None, "2026-11-02"), ("watched", "tv", 1, 4, None, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+        self.assertEqual((items[0]["ids"], items[1]["numbering"]), ({"tmdb": "949", "imdb": "tt0113277"}, "tmdb"))
+
+    def test_floppy(self):
+        pages = [{"results": [{"media_type": "episode", "source": "tvdb", "media_id": "81189", "ids": {"tmdb": "1396"}, "season_number": 1, "episode_number": 2, "watched": True, "watched_at": "2026-11-02T00:00:00Z"},
+                              {"media_type": "movie", "source": "tmdb", "media_id": "949", "ids": {}, "watched": False, "watched_at": None}], "has_more": True, "after": "x"},
+                 {"results": [{"media_type": "movie", "source": "tmdb", "media_id": "11645", "ids": {}, "watched": True, "watched_at": None},
+                              {"media_type": "game", "source": "igdb", "media_id": "1", "watched": True, "watched_at": None}], "has_more": False, "after": None}]
+        entry = lambda kind, src, mid, **more: {"item": {"media_type": kind, "source": src, "media_id": mid, "title": "T", "ids": {}}, "created_at": "2026-11-05T00:00:00Z", **more}  # noqa: E731
+        routes = [("/sync/bootstrap", {"snapshots": {"watched": "/api/v1/sync/snapshot/?context=c&resource=watched"}}), ("/sync/snapshot", lambda u, p, b: pages[1 if p.get("after") else 0]),
+                  ("rated", {"results": [entry("tv", "tmdb", "1396", score=9.0, scored_at="2026-11-03T00:00:00Z"), entry("movie", "tmdb", "949", score=7.5, scored_at=None), entry("book", "x", "1", score=5)], "pagination": {"next": None}}),
+                  ("status", {"results": [entry("movie", "tmdb", "550"), entry("anime", "mal", "1")], "pagination": {"next": None}})]
+        items, _ = self.run_source("floppy", {"url": "http://f", "api_key": "k"}, routes)
+        self.assertEqual(brief(items), [("watched", "tv", 1, 2, None, "2026-11-02"), ("watched", "movie", None, None, None, None), ("rating", "tv", None, None, 9.0, "2026-11-03"),
+                                        ("rating", "movie", None, None, 7.5, None), ("watchlist", "movie", None, None, None, "2026-11-05")])
+        self.assertEqual((items[0]["ids"], items[0]["numbering"], items[3]["key"]), ({"tvdb": "81189", "tmdb": "1396"}, "tvdb-default", "rating:tmdb:movie:949"))
+
+    def test_scrob(self):
+        show = {"type": "episode", "show_title": "Andor", "show_tmdb_id": 83867, "season_number": 1, "episode_number": 4}
+        pages = {1: {"results": [{"media": {**show}, "watched_at": "2026-11-02T00:00:00+00:00"}, {"media": {"type": "movie", "title": "Heat", "tmdb_id": 949, "release_date": "1995-12-15"}, "watched_at": "2020-01-01T00:00:00"}], "total_pages": 3}}
+        routes = [("/api/proxy/history", lambda u, p, b: pages[p["page"]]),
+                  ("/ratings", {"results": [{"media": {"type": "series", "title": "Andor", "tmdb_id": 83867}, "season_number": None, "episode_order": None, "rating": 9.0, "rated_at": "2026-11-03T00:00:00"},
+                                            {"media": {"type": "series", "title": "Andor", "tmdb_id": 83867}, "season_number": 1, "episode_order": None, "rating": 2.0, "rated_at": "2026-11-03T00:00:00"}]}),
+                  ("/lists/watchlist", {"id": 7}), ("/lists/7", {"items": [{"added_at": "2026-11-04T00:00:00", "media": {"type": "movie", "title": "Ran", "tmdb_id": 11645, "season_number": None}}]})]
+        items, seen = self.run_source("scrob", {"url": "http://s:7330", "api_key": "k"}, routes, since=T("2026-01-01"), undated=False)  # page 2 isn't asked for
+        self.assertEqual(brief(items), [("watched", "tv", 1, 4, None, "2026-11-02"), ("rating", "tv", None, None, 9.0, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
+    def test_punchplay(self):
+        refreshed = []
+
+        def refresh(url, params, body):
+            refreshed.append(body["refresh_token"])
+            return {"access_token": "a", "refresh_token": f"r{len(refreshed)}", "expires_in": 3600}
+        ep = {"type": "episode", "tmdbId": 5, "showTmdbId": 37854, "title": "One Piece", "season": 1, "episode": 62, "sourceSeason": 2, "sourceEpisode": 62, "watchedAt": "2026-11-02T00:00:00Z"}
+        routes = [("/auth/refresh", refresh),
+                  ("/me/history", lambda u, p, b: {"items": [{"type": "movie", "tmdbId": 949, "title": "Heat", "year": 1995, "watchedAt": "2026-11-09T00:00:00Z", "dateUnknown": True}], "nextCursor": None} if p.get("cursor") else {"items": [ep], "nextCursor": "c"}),
+                  ("/me/ratings", {"items": [{"kind": "show", "tmdbId": 1396, "title": "Breaking Bad", "year": 2008, "rating": 9, "ratedAt": "2026-11-03T00:00:00Z"}], "hasMore": False}),
+                  ("/me/watch-status", {"items": [{"kind": "movie", "tmdbId": 11645, "title": "Ran", "year": 1985, "updatedAt": "2026-11-04T00:00:00Z"}], "hasMore": False})]
+        src = {"client_id": "c", "refresh_token": "first"}
+        with mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"), mock.patch.dict(sources.ACCESS, clear=True):
+            items, _ = self.run_source("punchplay", src, routes)
+            self.run_source("punchplay", src, routes)  # the same access token still works
+            sources.ACCESS.clear()  # a restart, or an hour later
+            self.run_source("punchplay", src, routes)
+            self.assertEqual(oct(os.stat(sources.TOKENS_FILE).st_mode)[-3:], "600")
+        self.assertEqual(refreshed, ["first", "r1"], "each refresh uses the newest sign-in")
+        self.assertEqual(brief(items), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "movie", None, None, None, None), ("rating", "tv", None, None, 9.0, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
 
 class Sending(unittest.TestCase):
     """bot.sync_profile with a source's items: undated ones go once, and the first pass of import = "none" sends none."""

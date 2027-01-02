@@ -287,7 +287,7 @@
     <section data-page="about" hidden>
       <div class="panel about">
         <h2>MetaDB Watchlink <small id="about-version"></small></h2>
-        <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers. It also brings in your history, ratings and watchlist from Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB and FlickList.</p>
+        <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers. It also brings in your history, ratings and watchlist from Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Tofa, Floppy, Scrob and PunchPlay.</p>
         <ul>
           <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match you made under Matching, or else the title and year, proven by an episode's air date.</li>
           <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode. For anime, AniBridge's mappings are the fallback, and AniList, MyAnimeList, Kitsu and SIMKL IDs are understood through AniBridge and animeApi.</li>
@@ -311,7 +311,7 @@
 const $ = (id) => document.getElementById(id);
 const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchanged: "Kept", not_counted: "Not counted", unaired: "Not aired yet", uncountable: "Can't be counted", skipped: "Skipped", preview: "Preview" };
 const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo", tautulli: "Tautulli", tracearr: "Tracearr", kodi: "Kodi", stremio: "Stremio",
-  simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
+  simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList", tofa: "Tofa", floppy: "Floppy", scrob: "Scrob", punchplay: "PunchPlay" };
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
 const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
 let status = null, filter = "", page = "dashboard", titleId = "", gridAt = 0, matches = [], unplaced = [], links = [];

@@ -8,7 +8,7 @@ from its built-in metadata, else the title and year; and each episode's air date
 whatever the server's numbering. The first run imports your history (all of it, from a
 date, or none); after that it checks for new plays every few minutes. Settings: config.toml (see
 config.example.toml). `--once` runs one pass and exits; `--dry-run` shows what would be sent and sends nothing;
-`connect simkl|tmdb|stremio` signs in once and prints the settings to paste.
+`connect simkl|tmdb|stremio|punchplay` signs in once and prints the settings to paste.
 """
 
 import http.client
@@ -37,6 +37,7 @@ MATCHES_FILE = os.path.join(os.path.dirname(STATE), "matches.json")
 LIBRARY_FILE = os.path.join(os.path.dirname(STATE), "library.json")
 RETRY_FILE = os.path.join(os.path.dirname(STATE), "retry.json")
 LINKS_FILE = os.path.join(os.path.dirname(STATE), "links.json")
+sources.TOKENS_FILE = os.path.join(os.path.dirname(STATE), "tokens.json")
 VERSION = sources.VERSION
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 PAGE = 200

@@ -1,5 +1,5 @@
 ---
-description: Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB and FlickList.
+description: Tofa, Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob and PunchPlay.
 ---
 
 # Players and trackers
@@ -24,6 +24,10 @@ Add each as a `[[profiles.sources]]` block, like a media server. `config.example
 | TMDB | Ratings, watchlist (TMDB keeps no history) | `account_id`, `access_token` (see Sign in once) |
 | PublicMetaDB | History, watchlist | `api_key` (`pm-…`) |
 | FlickList | History, ratings, watchlist | `api_key` with the read scope (`fs_live_…`) |
+| Tofa | History, watchlist | `url`, `api_key`; `profile` only for another household profile |
+| Floppy | History, ratings, Planning | `url`, `api_key` |
+| Scrob | History, ratings, watchlist | `url`, `api_key` |
+| PunchPlay | History, ratings, Planning | `client_id`, `refresh_token` (see Sign in once) |
 
 ## Where to find each key
 
@@ -34,19 +38,24 @@ Add each as a `[[profiles.sources]]` block, like a media server. `config.example
 * **MyAnimeList:** create an ID at myanimelist.net/apiconfig. Its client ID is `client_id`.
 * **MDBList:** mdblist.com → Preferences → API key.
 * **FlickList:** flicklist.tv → Settings → Developer → a key with the read scope.
+* **Tofa:** Admin → Settings → API → a new key. Read only is enough. `url` is your server's own address; Tofa's keys don't work through tofa.tv.
+* **Floppy:** Settings → Access & Tokens → API Token. Reading it switches on Floppy's own sync log for your account.
+* **Scrob:** Connections → API Key.
+* **PunchPlay:** create a public app at punchplay.tv/developers. Its client ID is `client_id`.
 
 ## Sign in once
 
-SIMKL, TMDB and Stremio need you to sign in. Run this on the machine with the container, and follow what it says:
+SIMKL, TMDB, Stremio and PunchPlay need you to sign in. Run this on the machine with the container, and follow what it says:
 
 ```bash
-docker exec -it metadb-watchlink python bot.py connect simkl     # or tmdb, or stremio
+docker exec -it metadb-watchlink python bot.py connect simkl     # or tmdb, stremio or punchplay
 ```
 
 It saves the sign-in in your config. Restart the container afterwards. To sign in again later, run it again.
 
 * **SIMKL:** asks for your client ID, then shows a code to enter at simkl.com/pin.
 * **TMDB:** asks for your API Read Access Token (themoviedb.org → Settings → API), then a link to approve.
+* **PunchPlay:** asks for your client ID, then shows a link to approve. It changes its sign-in every hour; the newest one is kept in `tokens.json` in your config folder.
 * **Stremio:** asks for your email and password, and swaps them for a key. The password isn't stored.
 
 On Unraid, open the container's **Console** and run `python bot.py connect simkl`.
@@ -68,7 +77,8 @@ MetaDB's API dates a rating, and a watchlist entry, when it's saved. So imported
 ## Not here
 
 * **Trakt:** MetaDB connects to Trakt itself (Settings → Trakt on MetaDB), and brings in history, ratings and watchlist every hour.
-* **Sofa Time, Movie Paradise, Bingebase:** no public API.
-* **PunchPlay:** no personal API key; its API is for apps that sign in with OAuth.
-* **Nuvio, Floppy, Scrob:** no documented way to read your history.
-* **WeTrakr:** its public API isn't out yet.
+* **Sofa Time:** no public API.
+* **BingeBase, Movie Paradise:** only apps they have approved can sign in.
+* **WeTrakr:** gives out API keys on request.
+* **Nuvio:** has an API, but signing in takes your Nuvio email and password.
+* **Sonarr, Radarr:** they don't know what you've watched.

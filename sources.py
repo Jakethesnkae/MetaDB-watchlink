@@ -1,5 +1,5 @@
-"""Watchlink's other sources: players and monitors (Tautulli, Tracearr, Kodi, Stremio) and trackers (SIMKL, AniList,
-MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList). Each reads what's new since `since` and returns items for
+"""Watchlink's other sources: players and monitors (Tofa, Tautulli, Tracearr, Kodi, Stremio) and trackers (SIMKL, AniList,
+MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Floppy, Scrob, PunchPlay). Each reads what's new since `since` and returns items for
 bot.py to send, oldest first:
 
   watched:   {"kind": "watched", "media", "ids", "name", "year", "at", "label", and for an episode "season", "episode",
@@ -11,7 +11,9 @@ An item a source gives no date for carries "key" and "value": bot.py sends it on
 changes (a new score). Trakt isn't here: MetaDB connects to Trakt itself (Settings → Trakt).
 """
 
+import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -22,7 +24,8 @@ VERSION = "1.1.0"
 PAGE = 200
 URLS = {"simkl": "https://api.simkl.com", "anilist": "https://graphql.anilist.co", "myanimelist": "https://api.myanimelist.net/v2",
         "kitsu": "https://kitsu.app/api/edge", "mdblist": "https://api.mdblist.com", "tmdb": "https://api.themoviedb.org",
-        "publicmetadb": "https://publicmetadb.com", "flicklist": "https://flicklist.tv/api/v3"}
+        "publicmetadb": "https://publicmetadb.com", "flicklist": "https://flicklist.tv/api/v3",
+        "punchplay": "https://punchplay.tv/api/platform/v1"}
 
 
 def call(url, headers=None, params=None, body=None, method=None):
@@ -498,8 +501,205 @@ def flicklist(src, since, undated):
     return [i for i in newer(out, since) if i["at"] or undated]
 
 
+# ---------- Tofa (a media server) ----------
+
+
+def tofa(src, since, undated):
+    base = src["url"].rstrip("/") + "/api/v1"
+    headers = {"Authorization": f"Bearer {src['api_key']}", **({"X-Profile-Id": src["profile"]} if src.get("profile") else {})}
+
+    def pages(path, **params):
+        params["limit"] = 1000
+        while True:
+            res, _ = call(base + path, headers, params)
+            yield from res["items"]
+            if not res.get("next_after"):
+                return
+            params["after"] = res["next_after"]
+
+    seen = {}  # a file → when it was finished; only files, so the libraries say what each one is
+    for s in pages("/users/me/watch-state", completed_only="true"):
+        at = when(s.get("completed_at") or s.get("last_watched_at"))
+        if s.get("completed") and (at > since if at else undated):
+            seen[s["media_file_id"]] = at
+    out = []
+    for lib in call(base + "/libraries", headers)[0] if seen else []:
+        if lib.get("media_type") not in ("movie", "tv"):
+            continue
+        for f in pages("/media/files", library_id=lib["id"]):
+            if f["media_file_id"] not in seen:
+                continue
+            at = seen[f["media_file_id"]]
+            if f.get("media_type") == "movie":
+                out.append(watched("movie", ids_of(f), f.get("title"), None, at))
+            elif f.get("media_type") == "tv" and f.get("season_number") is not None and f.get("episode_number"):
+                out.append(watched("tv", ids_of(f), f.get("title"), None, at, f["season_number"], f["episode_number"],
+                                   numbering="tmdb" if f.get("tmdb_episode_id") else None))
+    page = 1
+    while True:
+        res, _ = call(base + "/users/me/watchlist", headers, {"page": page, "per_page": 100})
+        out += [listed(w["media_type"], ids_of(w), w.get("title"), w.get("year"), when(w.get("added_at")))
+                for w in res["items"] if w.get("media_type") in ("movie", "tv")]
+        if page >= int(res.get("total_pages") or 1):
+            return [i for i in newer(out, since) if i["at"] or undated]
+        page += 1
+
+
+# ---------- Floppy ----------
+
+
+def floppy(src, since, undated):
+    root, headers, out = src["url"].rstrip("/"), {"Authorization": f"Bearer {src['api_key']}"}, []
+    numbering = {"tmdb": "tmdb", "tvdb": "tvdb-default"}
+
+    def ids(i):  # an episode's are its show's
+        return ids_of({i.get("source") or "": i.get("media_id"), **(i.get("ids") or {})})
+
+    start, _ = call(root + "/api/v1/sync/bootstrap/", headers, body={})
+    params = {"limit": 500}
+    while True:  # shortcut: every watched title each time; its change feed would do if a library gets too big for that
+        res, _ = call(root + start["snapshots"]["watched"], headers, params)
+        for w in res["results"]:
+            at, name = when(w.get("watched_at")), f"{w.get('source')} {w.get('media_id')}"
+            if not w.get("watched"):
+                continue
+            if w.get("media_type") == "movie":
+                out.append(watched("movie", ids(w), None, None, at) | {"label": f"{name} (movie)"})
+            elif w.get("media_type") == "episode" and w.get("season_number") is not None and w.get("episode_number") and w.get("source") in numbering:
+                out.append(watched("tv", ids(w), None, None, at, w["season_number"], w["episode_number"], numbering=numbering[w["source"]])
+                           | {"label": f"{name} S{w['season_number']:02}E{w['episode_number']:02}"})
+        if not res.get("has_more"):
+            break
+        params["after"] = res["after"]
+
+    def library(**params):
+        params.update(limit=200, offset=0)
+        while True:
+            res, _ = call(root + "/api/v1/media/", headers, params)
+            for m in res["results"]:
+                i = m.get("item") or {}
+                if i.get("media_type") in ("movie", "tv") or i.get("media_type") == "anime" and i.get("source") in numbering:
+                    yield ("movie" if i["media_type"] == "movie" else "tv"), i, m
+            params["offset"] += 200
+            if not (res.get("pagination") or {}).get("next"):
+                return
+
+    for media, i, m in library(rating="rated"):
+        value = score(m.get("score"))
+        if value:
+            key = f"rating:{i.get('source')}:{media}:{i.get('media_id')}"
+            at = when(m.get("scored_at"))
+            out.append(rating(media, ids(i), i.get("title"), None, value, at, None if at else key))
+    for media, i, m in library(status=0):  # Planning
+        out.append(listed(media, ids(i), i.get("title"), None, when(m.get("created_at"))))
+    return [i for i in newer(out, since) if i["at"] or undated or i.get("key")]
+
+
+# ---------- Scrob ----------
+
+
+def scrob(src, since, undated):
+    base, headers, out, page = src["url"].rstrip("/") + "/api/proxy", {"X-Api-Key": src["api_key"]}, [], 1
+    while True:  # newest first, the undated ones last
+        res, _ = call(base + "/history", headers, {"page": page, "page_size": 100})
+        dates = []
+        for e in res["results"]:
+            m, at = e["media"], when(e.get("watched_at"))
+            dates.append(at)
+            if m.get("type") == "movie":
+                out.append(watched("movie", ids_of(m), m.get("title"), year_of(m.get("release_date")), at))
+            elif m.get("type") == "episode" and m.get("season_number") is not None and m.get("episode_number"):
+                out.append(watched("tv", ids_of({"tmdb": m.get("show_tmdb_id"), "tvdb": m.get("show_tvdb_id")}), m.get("show_title"), None, at,
+                                   m["season_number"], m["episode_number"], "tvdb-default" if m.get("tvdb_sourced") else "tmdb", m.get("release_date") or None))
+        if page >= int(res.get("total_pages") or 1) or not undated and dates and (dates[-1] is None or dates[-1] <= since):
+            break
+        page += 1
+    kinds = {"movie": "movie", "series": "tv"}
+    for r in call(base + "/ratings", headers)[0]["results"]:
+        m = r["media"]
+        if m.get("type") in kinds and r.get("season_number") is None and r.get("episode_order") is None and score(r.get("rating")):
+            out.append(rating(kinds[m["type"]], ids_of(m), m.get("title"), year_of(m.get("release_date")), score(r["rating"]), when(r.get("rated_at"))))
+    wanted, _ = call(base + "/lists/watchlist", headers)
+    for w in call(f"{base}/lists/{wanted['id']}", headers)[0]["items"]:
+        m = w["media"]
+        if m.get("type") in kinds and m.get("season_number") is None:
+            out.append(listed(kinds[m["type"]], ids_of(m), m.get("title"), year_of(m.get("release_date")), when(w.get("added_at"))))
+    return [i for i in newer(out, since) if i["at"] or undated]
+
+
+# ---------- PunchPlay ----------
+
+
+TOKENS_FILE = None  # bot.py: next to state.json. PunchPlay swaps its sign-in for a new one every hour, so config.toml can't hold it.
+ACCESS = {}  # the sign-in in config.toml → (access token, when it runs out)
+
+
+def punchplay_token(src):
+    """An access token that works now. Each refresh replaces the last one for good, so it's saved before it's used."""
+    first, now = src["refresh_token"], datetime.now(timezone.utc).timestamp()
+    if ACCESS.get(first, ("", 0))[1] > now + 60:
+        return ACCESS[first][0]
+    try:
+        with open(TOKENS_FILE) as f:
+            saved = json.load(f)
+    except (FileNotFoundError, ValueError):
+        saved = {}
+    key = hashlib.sha256(first.encode()).hexdigest()
+    try:
+        res, _ = call(URLS["punchplay"] + "/auth/refresh", body={"client_id": src["client_id"], "refresh_token": saved.get(key, first)})
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            raise RuntimeError("PunchPlay's sign-in ran out. Sign in again: python bot.py connect punchplay") from None
+        raise
+    with open(os.open(TOKENS_FILE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump({**saved, key: res["refresh_token"]}, f)
+    os.replace(TOKENS_FILE + ".tmp", TOKENS_FILE)
+    ACCESS[first] = (res["access_token"], now + int(res.get("expires_in") or 3600))
+    return ACCESS[first][0]
+
+
+def punchplay(src, since, undated):
+    base, headers, out = URLS["punchplay"] + "/me", {"Authorization": f"Bearer {punchplay_token(src)}"}, []
+    params = {"limit": 100}
+    while True:
+        res, _ = call(base + "/history", headers, params)
+        dates = []
+        for h in res["items"]:
+            at = None if h.get("dateUnknown") else when(h.get("watchedAt"))
+            if at:
+                dates.append(at)
+            if h.get("type") == "movie":
+                out.append(watched("movie", ids_of({"tmdb": h.get("tmdbId")}), h.get("title"), h.get("year"), at))
+            elif h.get("type") == "episode" and h.get("showTmdbId") and h.get("sourceSeason") is not None and h.get("sourceEpisode"):  # TMDB's numbers
+                out.append(watched("tv", ids_of({"tmdb": h.get("showTmdbId")}), h.get("title"), None, at, h["sourceSeason"], h["sourceEpisode"], "tmdb"))
+        older = dates and dates == sorted(dates, reverse=True) and dates[-1] <= since  # newest first, and past what's new
+        if not res.get("nextCursor") or older and not undated:
+            break
+        params["cursor"] = res["nextCursor"]
+
+    def library(path, **params):
+        params.update(page=1, pageSize=100)
+        while True:
+            res, _ = call(base + path, headers, params)
+            yield from (i for i in res["items"] if i.get("scope", "title") == "title")
+            if not res.get("hasMore"):
+                return
+            params["page"] += 1
+
+    def media(i):
+        return "movie" if i["kind"] == "movie" else "tv"
+
+    for i in library("/ratings", scope="title"):
+        if score(i.get("rating")):
+            out.append(rating(media(i), ids_of({"tmdb": i.get("tmdbId")}), i.get("title"), i.get("year"), score(i["rating"]), when(i.get("ratedAt") or i.get("updatedAt"))))
+    for i in library("/watch-status", status="PLANNING"):
+        out.append(listed(media(i), ids_of({"tmdb": i.get("tmdbId")}), i.get("title"), i.get("year"), when(i.get("updatedAt"))))
+    return [i for i in newer(out, since) if i["at"] or undated]
+
+
 FETCH = {"tautulli": tautulli, "tracearr": tracearr, "kodi": kodi, "stremio": stremio, "simkl": simkl, "anilist": anilist,
-         "myanimelist": myanimelist, "kitsu": kitsu, "mdblist": mdblist, "tmdb": tmdb, "publicmetadb": publicmetadb, "flicklist": flicklist}
+         "myanimelist": myanimelist, "kitsu": kitsu, "mdblist": mdblist, "tmdb": tmdb, "publicmetadb": publicmetadb, "flicklist": flicklist,
+         "tofa": tofa, "floppy": floppy, "scrob": scrob, "punchplay": punchplay}
 
 # What each needs in config.toml, and where to find it.
 NEEDS = {
@@ -515,10 +715,14 @@ NEEDS = {
     "tmdb": {"access_token": "run: python bot.py connect tmdb", "account_id": "run: python bot.py connect tmdb"},
     "publicmetadb": {"api_key": "PublicMetaDB → your API key (pm-…)"},
     "flicklist": {"api_key": "flicklist.tv → Settings → Developer → API key with the read scope (fs_live_…)"},
+    "tofa": {"url": "your Tofa server's own address, not tofa.tv", "api_key": "Tofa → Admin → Settings → API → a key, Read only"},
+    "floppy": {"url": "your Floppy's address", "api_key": "Floppy → Settings → Access & Tokens → API Token"},
+    "scrob": {"url": "e.g. http://192.168.1.10:7330", "api_key": "Scrob → Connections → API Key"},
+    "punchplay": {"client_id": "punchplay.tv/developers → your app's client ID", "refresh_token": "run: python bot.py connect punchplay"},
 }
 
 
-# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio` ; bot.py puts what it returns in config.toml ----------
+# ---------- Signing in once: `python bot.py connect simkl|tmdb|stremio|punchplay` ; bot.py puts what it returns in config.toml ----------
 
 
 def connect(service):
@@ -546,4 +750,20 @@ def connect(service):
         if not (res or {}).get("result", {}).get("authKey"):
             raise SystemExit(f"Stremio refused: {(res or {}).get('error')}")
         return {"type": "stremio", "auth_key": res["result"]["authKey"]}
-    raise SystemExit("connect: simkl, tmdb or stremio")
+    if service == "punchplay":
+        cid = input("PunchPlay client ID (punchplay.tv/developers → new app, public): ").strip()
+        code, _ = call(f"{URLS['punchplay']}/auth/device/code", body={"client_id": cid, "scope": "history:read ratings:read"})
+        print(f"Open {code.get('verification_uri_complete') or code['verification_uri']} and check the code is {code['user_code']}")
+        for _ in range(int(code.get("expires_in") or 900) // 5):
+            time.sleep(5)
+            try:
+                res, _ = call(f"{URLS['punchplay']}/auth/device/token", body={"client_id": cid, "device_code": code["device_code"], "device_name": "MetaDB Watchlink"})
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    time.sleep(int(e.headers.get("Retry-After") or 5))
+                elif e.code != 400 or json.loads(e.read() or b"{}").get("error") != "authorization_pending":
+                    raise SystemExit(f"PunchPlay refused the sign-in ({e.code}).") from None
+                continue
+            return {"type": "punchplay", "client_id": cid, "refresh_token": res["refresh_token"]}
+        raise SystemExit("The code expired before it was approved.")
+    raise SystemExit("connect: simkl, tmdb, stremio or punchplay")

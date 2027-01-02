@@ -15,6 +15,7 @@ The container runs `python bot.py` and keeps syncing. These options change that:
 | `connect simkl` | Sign in to SIMKL once, and print the lines for the config |
 | `connect tmdb` | Sign in to TMDB once |
 | `connect stremio` | Sign in to Stremio once |
+| `connect punchplay` | Sign in to PunchPlay once |
 
 ## Examples
 
