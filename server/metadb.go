@@ -173,12 +173,30 @@ func title(media, ref, key string) (*Title, error) {
 	if t, ok := titles.get([2]string{media, ref}); ok {
 		return t, nil
 	}
+	if f, ok := missing.get([2]string{media, ref}); ok {
+		return nil, f
+	}
 	t := &Title{}
 	if err := apiGet("/api/v1/"+media+"/"+ref, key, t); err != nil {
+		if f, ok := err.(*Fail); ok && f.Status == 404 {
+			missing.put([2]string{media, ref}, f)
+		}
 		return nil, err
 	}
 	titles.put([2]string{media, ref}, t)
 	return t, nil
+}
+
+// missing: the titles MetaDB doesn't have, and searches: what it found by name. Both for an hour, so a show it doesn't
+// have costs one request, not one for each of its episodes.
+var (
+	missing  = brief(newCache[[2]string, *Fail](5000))
+	searches = brief(newCache[[2]string, []SearchResult](5000))
+)
+
+func brief[K comparable, V any](c *cache[K, V]) *cache[K, V] {
+	c.ttl = time.Hour
+	return c
 }
 
 // isAnime: animation made in Japan, by TMDB's genres, original language and country of origin.
@@ -306,9 +324,15 @@ type SearchResult struct {
 }
 
 func search(media, q, key string) ([]SearchResult, error) {
+	if r, ok := searches.get([2]string{media, q}); ok {
+		return r, nil
+	}
 	var page struct {
 		Results []SearchResult `json:"results"`
 	}
 	err := apiGet("/api/v1/search/"+media+"?"+url.Values{"q": {q}}.Encode(), key, &page)
+	if err == nil {
+		searches.put([2]string{media, q}, page.Results)
+	}
 	return page.Results, err
 }

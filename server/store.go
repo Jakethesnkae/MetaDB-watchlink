@@ -24,7 +24,11 @@ func markWatched(key, media string, t *Title, season, episode int, at time.Time,
 	body := map[string]any{"watched_at": at.UTC().Format(time.RFC3339)}
 	if media == "tv" {
 		var eps []map[string]int
-		for i := max(1, n-maxStep+1); i <= n; i++ { // shortcut: past 2000 episodes only the last 2000 are filled in, enough for any show today
+		from := max(1, n-maxStep+1)
+		if before, ok := filled.get([2]string{key, t.ID}); ok { // those are logged: a 1,000-episode show's import would send each of them 1,000 times
+			from = max(from, min(n, before+1))
+		}
+		for i := from; i <= n; i++ { // shortcut: past 2000 episodes only the last 2000 are filled in, enough for any show today
 			eps = append(eps, map[string]int{"number": i})
 		}
 		body["episodes"] = eps
@@ -35,8 +39,14 @@ func markWatched(key, media string, t *Title, season, episode int, at time.Time,
 	if err := apiCall("PUT", "/api/v1/me/watched/"+media+"/"+t.ID, key, body, &w); err != nil {
 		return nil, err
 	}
+	if before, ok := filled.get([2]string{key, t.ID}); media == "tv" && (!ok || n > before) {
+		filled.put([2]string{key, t.ID}, n)
+	}
 	return &w.Progress, nil
 }
+
+// filled: the episode up to which a show was last logged, per API key and title.
+var filled = newCache[[2]string, int](20000)
 
 // ratingBook: a key's ratings on MetaDB (title id → score and date), read once and then topped up from the newest.
 type ratingBook struct {

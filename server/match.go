@@ -20,13 +20,25 @@ func episodeNumber(t *Title, season, episode int) int {
 	if season < 1 || episode < 1 {
 		return 0
 	}
-	n := episode
+	before, count, runsOn := 0, 0, false
 	for _, s := range t.Seasons {
-		if s.SeasonNumber != nil && *s.SeasonNumber >= 1 && *s.SeasonNumber < season {
-			n += s.EpisodeCount
+		switch {
+		case s.SeasonNumber == nil:
+		case *s.SeasonNumber == season:
+			count = s.EpisodeCount
+		case *s.SeasonNumber >= 1 && *s.SeasonNumber < season:
+			before += s.EpisodeCount
+		}
+		if l := t.LastEpisodeToAir; l != nil && s.SeasonNumber != nil && *s.SeasonNumber == l.Season {
+			runsOn = l.Season > 1 && s.EpisodeCount > 0 && l.Episode > s.EpisodeCount
 		}
 	}
-	return n
+	// TMDB numbers a few shows on from season to season: One Piece's season 2 is episodes 62 to 77, so its episode 62 is
+	// the 62nd.
+	if runsOn && episode > before && episode <= before+count {
+		return episode
+	}
+	return before + episode
 }
 
 // unaired: whether a show's nth episode hasn't aired by now, and TMDB's date for it if it has one. One without a date
@@ -58,21 +70,22 @@ func facts(media string, t *Title, season, episode, span int) (n, total, minutes
 	if media == "movie" {
 		return 1, 1, t.Runtime
 	}
-	total = t.NumberOfEpisodes
+	total, listed := t.NumberOfEpisodes, false
 	if len(t.EpisodeRunTime) > 0 {
 		minutes = t.EpisodeRunTime[0]
 	}
 	if minutes == 0 && t.LastEpisodeToAir != nil {
 		minutes = t.LastEpisodeToAir.Runtime
 	}
-	count := 0
+	upTo := 0 // the season's last episode, counted from the show's first
 	for _, s := range t.Seasons {
-		if s.SeasonNumber != nil && *s.SeasonNumber == season {
-			count = s.EpisodeCount
+		if s.SeasonNumber != nil && *s.SeasonNumber >= 1 && *s.SeasonNumber <= season {
+			upTo += s.EpisodeCount
+			listed = listed || *s.SeasonNumber == season
 		}
 	}
 	switch {
-	case season >= 1 && episode <= count:
+	case listed && episodeNumber(t, season, episode) <= upTo:
 		n = episodeNumber(t, season, episode)
 	case season == 1 && episode <= total:
 		n = episode // numbered from the start (one long season on the server, several on TMDB)

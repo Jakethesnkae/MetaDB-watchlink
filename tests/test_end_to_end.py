@@ -299,7 +299,7 @@ class EndToEnd(unittest.TestCase):
         special = show["plays"]["Game of Thrones S00E01"]
         self.assertEqual((special["result"], special["season"]), ("uncountable", 0), "no match by hand would help")
         self.assertEqual({k: show["plays"]["Game of Thrones S03E01"][k] for k in ("season", "episode", "by")}, {"season": 2, "episode": 6, "by": "tvdb-order"})
-        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "sent": {}, "ticks": True}, "skipped plays still move on")
+        self.assertEqual(saved[f"jake:plex:{self.fakes}"], {"cursor": "2025-01-02T20:30:00Z", "undated": False, "from": "1970-01-01T00:00:00Z", "sent": {}, "ticks": True}, "skipped plays still move on")
 
         # Again: nothing new to send, nothing changes.
         before = json.dumps(LOGGED, sort_keys=True)
