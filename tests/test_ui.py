@@ -4,8 +4,11 @@ import base64
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -66,6 +69,52 @@ class UI(unittest.TestCase):
                 return res.status, res.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+
+    def raw(self, head):
+        with socket.create_connection(self.httpd.server_address, timeout=5) as c:
+            c.sendall(head.replace("\n", "\r\n").encode())
+            return c.recv(4096).decode()
+
+    def test_signed_out_requests_cant_do_harm(self):
+        self.start("hunter2hunter2")
+        cookie = f"{ui.COOKIE}={ui.session('hunter2hunter2', int(time.time()) + 99)}"
+        post = "POST /api/sync HTTP/1.1\nContent-Length: 2\nCookie: " + cookie + "\nContent-Type: {}\n\n{{}}"
+        self.assertIn(" 403 ", self.raw(post.format("text/plain")))  # a page of another app on this address
+        self.assertFalse(bot.WAKE.is_set())
+        self.assertIn(" 202 ", self.raw(post.format("application/json")))
+        # Answered without waiting for the body: it isn't read at all.
+        self.assertIn(" 401 ", self.raw("POST /api/login HTTP/1.1\nContent-Type: application/json\nContent-Length: -1\n\n"))
+        with mock.patch.object(ui.Handler, "timeout", .1), socket.create_connection(self.httpd.server_address, timeout=5) as c:
+            c.sendall(b"GET / HTTP/1.1\r\n")
+            self.assertEqual(c.recv(10), b"")  # says nothing more: closed
+
+    def test_wrong_passwords_one_at_a_time(self):
+        self.start()
+        at_once, most = [0], [0]
+
+        def wrong(given, pw):
+            at_once[0] += 1
+            most[0] = max(most[0], at_once[0])
+            time.sleep(.01)
+            at_once[0] -= 1
+            return False
+        with mock.patch.object(ui.wizard, "is_password", wrong), mock.patch.object(ui, "time", mock.Mock()):
+            threads = [threading.Thread(target=ui.is_right, args=("a", "b")) for _ in range(5)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        self.assertEqual(most[0], 1)
+
+    def test_config_is_closed_to_other_accounts(self):
+        self.start("hunter2hunter2")
+        for before, after in ((0o600, "600"), (0o644, "640")):
+            os.chmod(bot.CONFIG, before)
+            self.assertEqual(self.call("/api/config", {"text": CONFIG.format(top="")}, "hunter2hunter2")[0], 200)
+            self.assertEqual(oct(os.stat(bot.CONFIG).st_mode)[-3:], after)
+            bot.CURRENT["cfg"]["ui_password"] = "hunter2hunter2"
+        os.remove(bot.CONFIG)
+        with mock.patch.object(bot, "log"):
+            bot.first_config()
+        self.assertEqual(oct(os.stat(bot.CONFIG).st_mode)[-3:], "600")
 
     def test_read_only_without_password(self):
         self.start()

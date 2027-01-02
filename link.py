@@ -82,7 +82,7 @@ def with_value(text, index, key, value):
 
 def write(text):
     tmp = bot.CONFIG + ".new"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with bot.private(tmp) as f:
         f.write(text)
     os.replace(tmp, bot.CONFIG)
 

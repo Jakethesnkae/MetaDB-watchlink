@@ -13,7 +13,7 @@ Open `http://<the machine running Watchlink>:8091`. It works on a phone too.
 With a password set (`ui_password`, or `WATCHLINK_UI_PASSWORD` on the container), the web UI opens on a login page. Signing in keeps you in for 30 days on that browser. **Sign out** is at the bottom of the sidebar.
 
 * Changing the password signs everyone out.
-* A wrong password waits a second before answering, so guessing is slow.
+* A wrong password takes a second, and only one is checked at a time, so guessing is slow.
 * Without a password, the web UI is read-only: you can look, but not sync or change settings.
 
 {% hint style="warning" %}

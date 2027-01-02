@@ -29,6 +29,7 @@ with open(os.path.join(HERE, "ui.html"), "rb") as f:
 with open(os.path.join(HERE, "login.html"), "rb") as f:
     LOGIN = f.read()
 COOKIE, SESSION = "watchlink_session", 30 * 86400
+GUESS = threading.Lock()
 
 
 def password():
@@ -39,6 +40,15 @@ def password():
         except (OSError, ValueError):
             pass
     return str(cfg.get("ui_password") or os.environ.get("WATCHLINK_UI_PASSWORD") or "")
+
+
+def is_right(given, pw):
+    """One guess at a time, and a wrong one takes a second: many at once get no further, and don't fill the memory."""
+    with GUESS:
+        if wizard.is_password(given, pw):
+            return True
+        time.sleep(1)
+        return False
 
 
 def session(pw, expires):
@@ -205,7 +215,7 @@ def links(source=None, key=None):
 def save_config(text):
     """Checks the new config.toml the way the bot does at start, and only then puts it in place. None, or what's wrong."""
     tmp = bot.CONFIG + ".new"
-    with open(tmp, "w") as f:
+    with bot.private(tmp) as f:
         f.write(text)
     try:
         cfg = bot.load_config(tmp)
@@ -223,6 +233,20 @@ def save_config(text):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "metadb-watchlink"
+    timeout = 30  # a connection that says nothing is closed
+
+    def sent(self, most):
+        """The JSON object sent, or ValueError with what's wrong."""
+        size = self.headers.get("Content-Length") or "0"
+        if not re.fullmatch(r"[0-9]{1,9}", size) or int(size) > most:  # a negative one would read until the sender stops
+            raise ValueError("That's too long.")
+        try:
+            body = json.loads(self.rfile.read(int(size)))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise ValueError("Malformed JSON.")
+        return body
 
     def answer(self, status_code, body, kind="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -230,13 +254,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
     def signed_in(self, pw):
-        """The session cookie, or the password as Basic auth. A wrong password waits a second, against guessing."""
+        """The session cookie, or the password as Basic auth."""
         # By hand: Python's SimpleCookie gives up on all of them at one it doesn't like, and a browser also sends those
         # of every other app on this address, whatever its port.
         value = next((v for k, _, v in (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";")) if k == COOKIE), "")
@@ -250,10 +275,7 @@ class Handler(BaseHTTPRequestHandler):
             given = base64.b64decode(sent[6:]).decode().split(":", 1)[1]
         except (ValueError, IndexError):
             given = ""
-        if wizard.is_password(given, pw):
-            return True
-        time.sleep(1)
-        return False
+        return is_right(given, pw)
 
     def allowed(self, changes):
         """True if the request may go ahead; otherwise answers it. Changes need a password to be set."""
@@ -271,13 +293,12 @@ class Handler(BaseHTTPRequestHandler):
     def login(self):
         pw = password()
         try:
-            given = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096))).get("password")
-        except (ValueError, AttributeError):
+            given = self.sent(4096).get("password")
+        except ValueError:
             given = None
         if not pw:
             return self.answer(400, {"error": "No password is set: the web UI is open, read-only."})
-        if not isinstance(given, str) or not wizard.is_password(given, pw):
-            time.sleep(1)
+        if not isinstance(given, str) or not is_right(given, pw):
             return self.answer(401, {"error": "That password isn't right."})
         self.sign_in(pw)
 
@@ -286,13 +307,12 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, {"ok": True}, headers={"Set-Cookie": f"{COOKIE}={session(pw, expires)}; Max-Age={SESSION}; Path=/; HttpOnly; SameSite=Strict"})
 
     def first_password(self):
-        """A new install's first visitor chooses the password. JSON only: another website's page can't send that here."""
+        """A new install's first visitor chooses the password."""
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)))
-            given = body["password"]
-        except (ValueError, KeyError, TypeError):
+            given = self.sent(4096).get("password")
+        except ValueError:
             given = None
-        if self.headers.get("Content-Type") != "application/json" or password() or not wizard.claimable():
+        if password() or not wizard.claimable():
             return self.answer(403, {"error": "A password is already set, or config.toml is already filled in."})
         try:
             problem = wizard.choose_password(given)
@@ -387,6 +407,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        # JSON only: another website's page, or another app's on this address, can't send that here. A script with the
+        # password in it may send anything.
+        if u.path != "/api/logout" and "Authorization" not in self.headers and self.headers.get_content_type() != "application/json":
+            return self.answer(403, {"error": "Send JSON, with Content-Type: application/json."})
         if u.path == "/api/login":
             return self.login()
         if u.path == "/api/logout":
@@ -400,14 +424,10 @@ class Handler(BaseHTTPRequestHandler):
             bot.WAKE.set()
             return self.answer(202, {"ok": True})
         if u.path in ("/api/config", "/api/matches", "/api/connect") or u.path in self.SETUP:
-            size = int(self.headers.get("Content-Length") or 0)
-            if size > 1048576:
-                return self.answer(400, {"error": "That's too long."})
             try:
-                body = json.loads(self.rfile.read(size))
-                assert isinstance(body, dict)
-            except (ValueError, AssertionError):
-                return self.answer(400, {"error": "Malformed JSON."})
+                body = self.sent(1048576)
+            except ValueError as e:
+                return self.answer(400, {"error": str(e)})
             if u.path == "/api/connect" or u.path in self.SETUP:
                 try:
                     return self.answer(200, link.start(body.get("profile")) if u.path == "/api/connect" else self.SETUP[u.path](body))
