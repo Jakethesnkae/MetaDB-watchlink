@@ -6,12 +6,15 @@ description: From an empty config to your first sync.
 
 Open the web UI (`http://<the machine running it>:8091`). A new install opens on a short setup, with a button per step:
 
+![Picking where you watch](../screenshot-setup.png)
+
 1. **Password.** Choose one for the web UI. (Skipped if you set `WATCHLINK_UI_PASSWORD`; you sign in with that.) Do this soon after installing: until then, anyone on your network could.
 2. **MetaDB.** Press **Connect MetaDB**, check that the page shows the same code, and press **Allow**. No account yet? Make one there.
-3. **Media server.** **Sign in with Plex** finds your server by itself; sign in as the server's owner. For Jellyfin, Emby or Silo, give the address and your own login. The password isn't kept.
+3. **Where you watch.** Pick a media server, player or tracker. **Plex** finds your server by itself; sign in as the server's owner. For Jellyfin, Emby or Silo, give the address and your own login. The password isn't kept.
+   Any other app asks for what it needs, such as an API key or a sign-in, and is tried once before it's saved.
 4. **Import.** Everything you've watched, only new plays, or since a date. Syncing starts.
 
-More servers, players and trackers go in `config.toml`, under **Settings**.
+Add more servers, players and trackers under **Settings → Apps**.
 
 ## By hand
 

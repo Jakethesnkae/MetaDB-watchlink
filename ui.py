@@ -305,8 +305,12 @@ class Handler(BaseHTTPRequestHandler):
         return {**wizard.state(), "url": wizard.plex_start()}
 
     def _server(body):
-        if body.get("id"):
+        if body.get("id") and wizard.SERVER.get("type") != "plex":
+            wizard.app_answer(str(body["id"]))
+        elif body.get("id"):
             wizard.plex_choose(str(body["id"]), wizard.server_address(body["address"]) if body.get("address") else None)
+        elif body.get("type") in bot.sources.NEEDS:
+            wizard.app_start(body["type"], body)
         else:
             wizard.sign_in(body.get("type"), body.get("url"), body.get("user"), body.get("password"))
         return wizard.state()
@@ -319,9 +323,17 @@ class Handler(BaseHTTPRequestHandler):
         problem = save_config(wizard.finished(body.get("import")))
         if problem:
             raise ValueError(problem)
+        wizard.set_server(status="idle")
         return {"ok": True}
 
-    SETUP = {"/api/setup/plex": _plex, "/api/setup/server": _server, "/api/setup/again": _again, "/api/setup/finish": _finish}
+    def _add(body):
+        problem = save_config(wizard.added(body.get("profile")))
+        if problem:
+            raise ValueError(problem)
+        wizard.set_server(status="idle")
+        return {"ok": True}
+
+    SETUP = {"/api/setup/add": _add, "/api/setup/plex": _plex, "/api/setup/server": _server, "/api/setup/again": _again, "/api/setup/finish": _finish}
 
     def do_GET(self):
         u = urlparse(self.path)

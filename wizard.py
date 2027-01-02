@@ -1,6 +1,7 @@
 """First-time setup in the web UI, a button per step: choose a password, connect MetaDB (link.py), sign in to the media
-server, choose what to import. The media server is kept in memory until the last step, which writes it to config.toml:
-syncing starts as soon as the config is valid, so not before the import choice."""
+server or another app, choose what to import. What was connected is kept in memory until the last step, which writes it to
+config.toml: syncing starts as soon as the config is valid, so not before the import choice. Settings → Apps connects more
+with the same steps."""
 
 import hashlib
 import hmac
@@ -18,13 +19,15 @@ from datetime import date
 
 import bot
 import link
+import sources
+from sources import server_address
 
 PRODUCT = "MetaDB Watchlink"
 PLEX = "https://plex.tv/api/v2"
 PLEX_LOGIN = "https://app.plex.tv/auth#?"
 NAMES = {"plex": "Plex", "jellyfin": "Jellyfin", "emby": "Emby", "silo": "Silo"}
 LOCK = threading.Lock()
-SERVER = {"status": "idle"}  # idle, waiting (for Plex's sign-in), choose, ready or failed; "source" and "found" stay here
+SERVER = {"status": "idle"}  # idle, waiting (for a sign-in, or the app's answer), choose, ready or failed; "source" and "found" stay here
 
 
 def set_server(**new):
@@ -152,13 +155,6 @@ def plex_choose(server_id, address=None):
                error=f"Watchlink can't reach {server.get('name')}" + (f" at {address}." if address else ".") + " Type its address, like http://192.168.1.10:32400.")
 
 
-def server_address(url):
-    u = urllib.parse.urlsplit(url.strip()) if isinstance(url, str) else None
-    if not u or u.scheme not in ("http", "https") or not u.hostname or u.username or u.query or u.fragment:
-        raise ValueError("The address looks like http://192.168.1.10:8096.")
-    return url.strip().rstrip("/")
-
-
 def sign_in(kind, url, user, password):
     """Jellyfin, Emby or Silo: trades the login for that person's own token. The password isn't kept."""
     if kind not in NAMES or kind == "plex":
@@ -175,19 +171,81 @@ def sign_in(kind, url, user, password):
     set_server(status="ready", type=kind, name=source["user"], source=source)
 
 
+# ---------- The other apps (sources.py) ----------
+
+
+class Dropped(Exception):
+    """Something else was picked meanwhile."""
+
+
+def app_start(kind, given):
+    """Connects an app with what was typed in. state() says how it goes."""
+    attempt = str(uuid.uuid4())
+    set_server(status="waiting", type=kind, attempt=attempt)
+    threading.Thread(target=app_connect, args=(attempt, kind, given), daemon=True).start()
+
+
+def app_connect(attempt, kind, given):
+    def now(**new):
+        with LOCK:
+            if SERVER.get("attempt") != attempt:
+                raise Dropped
+            SERVER.clear()
+            SERVER.update(type=kind, attempt=attempt, **new)
+
+    def wait(seconds):
+        time.sleep(seconds)
+        if SERVER.get("attempt") != attempt:
+            raise Dropped
+
+    def show(url, code=None):
+        if not str(url).startswith("https://"):
+            raise ValueError(f"{sources.NAMES[kind]} sent a bad address.")
+        now(status="waiting", url=url, code=code)
+
+    def pick(question, options, url=None):
+        now(status="choose", question=question, url=url, found={k: {"name": v} for k, v in options.items()})
+        for _ in range(1200):
+            wait(.5)
+            if SERVER.get("answer") in options:
+                answer = SERVER["answer"]
+                now(status="waiting")
+                return answer
+        raise ValueError("That took too long. Try again.")
+    try:
+        source = sources.connect(kind, given, show, pick, wait)
+        now(status="ready", name=source.get("user") or "", source=source)
+    except Dropped:
+        pass
+    except Exception as e:  # noqa: BLE001 the page waits for an answer, whatever went wrong
+        if not isinstance(e, ValueError):
+            bot.log(f"connecting {sources.NAMES[kind]} failed: {type(e).__name__}: {e}")
+        try:
+            now(status="failed", error=str(e) if isinstance(e, ValueError) else f"Connecting {sources.NAMES[kind]} failed. The logs say more.")
+        except Dropped:
+            pass
+
+
+def app_answer(answer):
+    with LOCK:
+        if answer not in (SERVER.get("found") or {}):
+            raise ValueError("Pick one of them.")
+        SERVER["answer"] = answer
+
+
 # ---------- The end ----------
 
 
 def with_source(text, source, index=0):
     """config.toml with this source in a profile (the first): in place of the starter's blank media server or, when
-    signing in again, of the same tracker; else added."""
+    signing in again, of the same server or app; else added."""
     lines = text.splitlines(keepends=True)
     start, end = link.profile_lines(lines, index)
     block = ["  [[profiles.sources]]\n"] + [f"  {k} = {link.quoted(v)}\n" for k, v in source.items()]
     heads = [i for i in range(start + 1, end) if link.squeezed(lines[i]).startswith("[[profiles.sources]]")]
     for i, s in zip(heads, tomllib.loads(text)["profiles"][index].get("sources") or []):
         blank = s.get("type") in bot.SERVERS and not s.get("token") and not s.get("api_key")
-        again = s.get("type") == source["type"] and s["type"] not in bot.SERVERS
+        again = s.get("type") == source["type"] and (s["type"] not in bot.SERVERS or str(s.get("url")).rstrip("/") == source["url"])
         if again:
             block = block[:1] + [f"  {k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in {**s, **source}.items()]
         if blank or again:
@@ -208,16 +266,25 @@ def finished(imports):
     with LOCK:
         source = SERVER.get("source")
     if not source:
-        raise ValueError("Connect your media server first.")
+        raise ValueError("Connect your media server or another app first.")
     text = link.with_value(link.raw_config()[0], 0, "import", imports)
     return with_source(text, source)
+
+
+def added(index):
+    """config.toml with what was just connected added to a profile."""
+    with LOCK:
+        source = SERVER.get("source")
+    if not source or type(index) is not int:
+        raise ValueError("Connect an app first.")
+    return with_source(link.raw_config()[0], source, index)
 
 
 def state():
     """Where setup is, with no keys or tokens in it."""
     with LOCK:
         s = dict(SERVER)
-    server = {k: s[k] for k in ("status", "type", "name", "url", "error", "address_for") if s.get(k)}
+    server = {k: s[k] for k in ("status", "type", "name", "url", "error", "address_for", "code", "question") if s.get(k)}
     if s["status"] == "choose":
         server["servers"] = [{"id": k, "name": d.get("name")} for k, d in (s.get("found") or {}).items()]
-    return {"link": link.state(), "server": server}
+    return {"link": link.state(), "server": server, "apps": {k: {"form": sources.form(k), "page": sources.PAGES.get(k)} for k in sources.NEEDS}}

@@ -127,17 +127,81 @@
   .head h2 { margin: 0; }
   .setup { border-color: rgba(246, 178, 60, .55); }
   .setup h2 { color: #f6b23c; }
-  .steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 0; margin: 0 0 18px; color: var(--muted); font-size: 14px; }
-  .steps li.done { color: var(--ok); } .steps li[aria-current] { color: var(--text); font-weight: 600; }
-  #w-body { max-width: 60ch; } #w-body h3 { margin: 0 0 4px; font-size: 18px; } #w-body p { margin: 0 0 14px; }
+  /* Setup: the menu's side becomes a panel in MetaDB's amber, then in the colour of the app that's picked; the step is next to it. */
+  .steps, .pitch, .wire { display: none; }
+  body.setting-up { --stage: #f6b23c; --ink: #16100a; background: #0c1120; }
+  body.setting-up :is(.side nav, .side footer, .top, .stats, #profiles, #latest), body.setting-up .setup > h2 { display: none; }
+  body.setting-up .side { width: clamp(340px, 40vw, 600px); padding: clamp(28px, 4vw, 56px); color: var(--ink); border: 0; overflow: hidden auto;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='10 10 28 28'%3E%3Cpath fill='%23000' fill-opacity='.07' d='M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z'/%3E%3C/svg%3E") right -24% bottom -14% / 92% no-repeat var(--stage); }
+  body.setting-up[style*="--stage"] .side { transition: background-color .45s ease; }  /* on picking an app, not on opening the page */
+  body.setting-up .wrap { margin-left: clamp(340px, 40vw, 600px); }
+  body.setting-up .brand { padding: 0; } body.setting-up .brand :is(.wordmark span, small) { color: inherit; }
+  body.setting-up .pitch { display: block; margin: auto 0 0; padding-top: 32px; font-size: clamp(34px, 3.9vw, 56px); font-weight: 800; line-height: 1.04; letter-spacing: -.04em; text-wrap: balance; }
+  body.setting-up .wire { display: flex; align-items: center; max-width: 380px; margin: clamp(24px, 4vh, 44px) 0 auto; }
+  .wire :is(.mark, svg) { flex: none; width: 76px; height: 76px; border-radius: 20px; } .wire .mark { font-size: 27px; color: var(--c); background: #0e1016; }
+  .wire .mark.none { background: none; border: 2.5px dashed color-mix(in srgb, var(--ink) 45%, transparent); }
+  .wire i { flex: 1; height: 4px; background: repeating-linear-gradient(90deg, var(--ink) 0 8px, transparent 8px 16px); opacity: .4; }
+  .wire.going i { opacity: 1; animation: wire .6s linear infinite; } .wire.made i { opacity: 1; background: var(--ink); }
+  @keyframes wire { to { background-position: 16px 0; } }
+  @media (prefers-reduced-motion: reduce) { .wire.going i { animation: none; } body.setting-up[style*="--stage"] .side { transition: none; } }
+  body.setting-up .steps { display: grid; gap: 12px; list-style: none; margin: 32px 0 0; padding: 0; counter-reset: step; font-weight: 500; }
+  .steps li { display: flex; gap: 12px; align-items: center; counter-increment: step; }
+  .steps li::before { content: counter(step); flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid currentColor; border-radius: 50%; font-size: 13px; font-weight: 700; }
+  .steps li:is(.done, [aria-current])::before { background: var(--ink); color: var(--stage); border-color: var(--ink); } .steps li.done::before { content: "✓"; }
+  .steps li[aria-current] { font-weight: 800; }
+  body.setting-up main { min-height: 100vh; display: grid; align-content: center; padding: 48px clamp(28px, 5.5vw, 96px); }
+  body.setting-up .setup { background: none; border: 0; padding: 0; margin: 0; max-width: 680px; }
+  body.setting-up #w-body h3 { font-size: clamp(28px, 3vw, 40px); font-weight: 750; line-height: 1.12; letter-spacing: -.03em; margin-bottom: 10px; text-wrap: balance; }
+  body.setting-up #w-body > p.muted { font-size: 17px; margin-bottom: 26px; max-width: 52ch; }
+  body.setting-up #w-body .btn { min-height: 52px; padding: 0 24px; border-radius: 14px; font-size: 16px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+  body.setting-up #w-body .btn:not(.primary) { background: none; }
+  body.setting-up #w-body .btn.primary { background: var(--stage); border-color: var(--stage); color: var(--ink); font-size: 17px; font-weight: 700; }
+  body.setting-up #w-body .form { max-width: 420px; gap: 18px; } body.setting-up #w-body label { font-size: 15px; font-weight: 600; color: var(--text); } body.setting-up #w-body label small { font-size: 13.5px; font-weight: 400; color: var(--muted); }
+  body.setting-up #w-body input { min-height: 52px; padding: 0 16px; border-radius: 14px; border: 1.5px solid #34405f; background: #080c18; font-size: 16px; font-weight: 400; }
+  body.setting-up #w-msg:not(:empty) { max-width: 420px; margin: 4px 0 0; padding: 14px 18px; border-radius: 14px; background: rgba(248, 113, 113, .13); font-size: 15px; }
+  body.setting-up :focus-visible { outline: 3px solid var(--stage); outline-offset: 3px; }
+  body.setting-up #setup-hand { margin-top: 32px; color: var(--muted); font-size: 14px; } #setup-hand summary { cursor: pointer; }
+  .mark { --c: var(--muted); flex: none; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; font-weight: 800; font-size: 14px; letter-spacing: -.02em; color: #0b0f1a; background: var(--c); }
+  .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(198px, 1fr)); gap: 2px 6px; margin: 0 -8px 22px; }
+  .app { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 8px; text-align: left; cursor: pointer; background: none; border: 0; border-radius: 14px; }
+  .app:hover:not(:disabled) { background: var(--panel2); } .app:disabled { opacity: .5; cursor: default; }
+  .app b, .app small { display: block; line-height: 1.35; } .app small { color: var(--muted); font-size: 12.5px; } .app .yes { color: var(--ok); }
+  /* The four most people have, big. */
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (min-width: 1400px) { #apps .tiles { grid-template-columns: repeat(4, 1fr); } }
+  .tiles .app { gap: 16px; min-height: 104px; padding: 18px 20px; border-radius: 22px; background: color-mix(in srgb, var(--c) 15%, #0c1120); border: 1.5px solid color-mix(in srgb, var(--c) 34%, #0c1120); }
+  .tiles .app:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 27%, #0c1120); border-color: var(--c); }
+  .tiles .mark { width: 56px; height: 56px; border-radius: 16px; font-size: 21px; } .tiles b { font-size: 19px; letter-spacing: -.015em; } .tiles small { font-size: 13.5px; }
+  .more { display: flex; gap: 16px; align-items: center; width: 100%; min-height: 72px; padding: 12px 20px; text-align: left; cursor: pointer; background: none; border: 1.5px solid #2a3552; border-radius: 22px; }
+  .more:hover { border-color: #56648c; } .more b, .more small { display: block; } .more small { color: var(--muted); font-size: 13.5px; }
+  .more .marks { display: flex; flex: none; } .more .mark { box-shadow: 0 0 0 3px #0c1120; } .more .mark + .mark { margin-left: -12px; }
+  #w-body .find { width: 100%; margin: 14px 0 18px; }
+  #w-body h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .ways { display: grid; gap: 12px; margin-bottom: 26px; }
+  .way { min-height: 88px; padding: 16px 22px; text-align: left; cursor: pointer; background: none; border: 1.5px solid #2a3552; border-radius: 22px; } .way b { font-size: 18px; }
+  .way:hover:not(:disabled) { border-color: #56648c; } .way:disabled { opacity: .5; } .way b, .way small { display: block; } .way small { color: var(--muted); font-size: 14.5px; }
+  .way.first { background: var(--stage); border-color: var(--stage); color: var(--ink); } .way.first:hover:not(:disabled) { border-color: var(--text); } .way.first small { color: inherit; }
+  #w-body { max-width: 780px; } #w-body h3 { margin: 0 0 4px; font-size: 18px; } #w-body p { margin: 0 0 14px; }
   #w-body .form { flex-direction: column; align-items: stretch; max-width: 340px; gap: 12px; margin-bottom: 14px; }
   #w-body .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   #w-body input[type=date] { color-scheme: dark; }
-  #w-body .code { font: 700 24px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .1em; }
+  #w-body label small { font-size: 12px; }
+  #w-body .code { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font: 800 clamp(20px, 2.6vw, 30px)/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin-bottom: 22px; }
+  .code span { display: grid; place-items: center; width: 1.6em; height: 2em; border-radius: 10px; background: #1a2338; } .code span.dash { width: .7em; background: none; color: var(--muted); }
   details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   [hidden] { display: none !important; }
 
   @media (max-width: 900px) {
+    /* Setup on a phone: the panel is a band on top, with the steps as one line of bars. */
+    body.setting-up .side { position: static; transform: none; width: auto; padding: 20px 20px 34px; background-position: right -40px top -30px; background-size: 240px; }
+    body.setting-up .wrap { margin-left: 0; } body.setting-up .brand { padding: 0; }
+    body.setting-up .pitch { margin: 0; padding-top: 22px; font-size: 30px; }
+    body.setting-up .wire { margin: 18px 0 20px; max-width: 250px; } .wire :is(.mark, svg) { width: 52px; height: 52px; border-radius: 14px; } .wire .mark { font-size: 19px; }
+    body.setting-up .steps { margin: 0; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .steps li { flex-direction: column; align-items: stretch; gap: 0; font-size: 0; } .steps li::before, .steps li.done::before { content: ""; width: auto; height: 6px; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--ink) 25%, transparent); } .steps li[aria-current] { font-size: 0; }
+    body.setting-up main { min-height: 0; display: block; margin-top: -18px; padding: 30px 20px 40px; border-radius: 24px 24px 0 0; background: #0c1120; position: relative; z-index: 21; }
+    .tiles { gap: 10px; } .tiles .app { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; }
+    .apps { grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); }
     .link .body { padding-left: 0; } .link td, .link th { min-width: 0; padding: 8px 4px; font-size: 12.5px; } .link th { font-size: 10px; letter-spacing: 0; } .link td .badge { white-space: normal; padding: 1px 7px; } .link td select { max-width: 100%; }
     .grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px; }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -156,9 +220,11 @@
 <body>
 <aside class="side" id="side" aria-label="Menu">
   <div class="brand">
-    <svg width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="MetaDB"><rect width="48" height="48" rx="10" fill="#0e1016"/><rect x=".5" y=".5" width="47" height="47" rx="9.5" fill="none" stroke="#2a3142"/><path fill="#f6b23c" d="M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z"/></svg>
+    <svg id="brandmark" width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="MetaDB"><rect width="48" height="48" rx="10" fill="#0e1016"/><rect x=".5" y=".5" width="47" height="47" rx="9.5" fill="none" stroke="#2a3142"/><path fill="#f6b23c" d="M10 38V10h7l7 12 7-12h7v28h-7V22l-7 11-7-11v16z"/></svg>
     <div><b class="wordmark">Meta<span>DB</span></b><small>Watchlink</small></div>
   </div>
+  <p class="pitch">What you watch, kept on MetaDB.</p>
+  <div class="wire" id="w-wire" aria-hidden="true"></div>
   <nav>
     <a href="#dashboard" data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Dashboard</a>
     <div class="group">Library</div>
@@ -173,6 +239,7 @@
     <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
     <a href="#about" data-page="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>About</a>
   </nav>
+  <ol class="steps" id="w-steps" aria-label="Setup"></ol>
   <footer>MetaDB Watchlink <span id="version"></span>
     <button class="btn small" id="signout" type="button" hidden>Sign out</button></footer>
 </aside>
@@ -194,7 +261,6 @@
       <div class="panel setup" id="setup" hidden>
         <h2>Set up Watchlink</h2>
         <div id="wizard" hidden>
-          <ol class="steps" id="w-steps"></ol>
           <div id="w-body"></div>
           <p id="w-msg" class="msg bad" role="alert" style="margin-left:0"></p>
         </div>
@@ -211,7 +277,7 @@
         <div class="stat"><span>Next sync</span><b id="n-next">–</b></div>
       </div>
       <div id="profiles"></div>
-      <div class="panel"><h2>Latest <small>the last 8 plays</small></h2><div id="recent"></div></div>
+      <div class="panel" id="latest"><h2>Latest <small>the last 8 plays</small></h2><div id="recent"></div></div>
     </section>
 
     <section data-page="library" hidden>
@@ -276,6 +342,9 @@
         <table><tbody id="connectrows"></tbody></table>
         <p id="connectmsg" class="msg" role="status" aria-live="polite" style="margin-left:0"></p>
       </div>
+      <div class="panel" id="apps" hidden>
+        <h2>Apps</h2>
+      </div>
       <div class="panel">
         <h2>config.toml <small id="confignote"></small></h2>
         <p class="muted" style="margin-top:0">Checked before it's saved, and applied from the next sync. A new <span class="mono">ui_port</span> needs a restart.</p>
@@ -287,7 +356,7 @@
     <section data-page="about" hidden>
       <div class="panel about">
         <h2>MetaDB Watchlink <small id="about-version"></small></h2>
-        <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers. It also brings in your history, ratings and watchlist from Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB and FlickList.</p>
+        <p>Copies what you watch on Plex, Emby, Jellyfin and Silo to your MetaDB account, with nothing to install on your media servers. It also brings in your history, ratings and watchlist from Tautulli, Tracearr, Kodi, Stremio, SIMKL, AniList, MyAnimeList, Kitsu, MDBList, TMDB, PublicMetaDB, FlickList, Tofa, Floppy, Scrob, PunchPlay and Nuvio.</p>
         <ul>
           <li><b>Which title:</b> the TMDB, TheTVDB or IMDb id from your server's own metadata, a match you made under Matching, or else the title and year, proven by an episode's air date.</li>
           <li><b>Which episode:</b> TheTVDB's numbering through MetaDB's episode orders, and the air date, so anime and any numbering land on the right TMDB episode. For anime, AniBridge's mappings are the fallback, and AniList, MyAnimeList, Kitsu and SIMKL IDs are understood through AniBridge and animeApi.</li>
@@ -311,7 +380,14 @@
 const $ = (id) => document.getElementById(id);
 const RESULTS = { logged: "Logged", rated: "Rated", listed: "Watchlist", unchanged: "Kept", not_counted: "Not counted", unaired: "Not aired yet", uncountable: "Can't be counted", skipped: "Skipped", preview: "Preview" };
 const SERVERS = { plex: "Plex", emby: "Emby", jellyfin: "Jellyfin", silo: "Silo", tautulli: "Tautulli", tracearr: "Tracearr", kodi: "Kodi", stremio: "Stremio",
-  simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList" };
+  simkl: "SIMKL", anilist: "AniList", myanimelist: "MyAnimeList", kitsu: "Kitsu", mdblist: "MDBList", tmdb: "TMDB", publicmetadb: "PublicMetaDB", flicklist: "FlickList", tofa: "Tofa", floppy: "Floppy", scrob: "Scrob", punchplay: "PunchPlay", nuvio: "Nuvio" };
+// How each app looks in the list and what it brings in. Its own two letters, not its logo.
+const APPS = {
+  "Media servers": { plex: ["#e5a00d", "Sign in on plex.tv"], jellyfin: ["#a78bfa", "Address and login"], emby: ["#52b54b", "Address and login"], silo: ["#60a5fa", "Address and login"] },
+  "Players and monitors": { stremio: ["#8b7cf6", "History, library"], nuvio: ["#9ad65b", "History, library"], kodi: ["#17b2e7", "History, ratings"], tofa: ["#f472b6", "History, watchlist"], tautulli: ["#e8a33d", "Plex history"], tracearr: ["#38bdf8", "Server history"] },
+  Trackers: { simkl: ["#e5e7eb", "History, ratings, watchlist"], anilist: ["#3db4f2", "Progress, scores, planning"], myanimelist: ["#7c9cf0", "Progress, scores, planning"], kitsu: ["#f97352", "Progress, ratings, planning"], mdblist: ["#5aa9fa", "History, ratings, watchlist"],
+    tmdb: ["#21d07a", "Ratings, watchlist"], publicmetadb: ["#f59e0b", "History, watchlist"], flicklist: ["#f87171", "History, ratings, watchlist"], floppy: ["#c084fc", "History, ratings, planning"], scrob: ["#fb7185", "History, ratings, watchlist"], punchplay: ["#fb923c", "History, ratings, planning"] } };
+const LOOKS = Object.assign({}, ...Object.values(APPS));
 const LIBRARY = { anime: ["Anime", "anime"], tv: ["TV shows", "tv"], movies: ["Movies", "movie"] };
 const TITLES = { dashboard: "Dashboard", anime: "Anime", tv: "TV shows", movies: "Movies", history: "History", matches: "Matching", logs: "Logs", settings: "Settings", about: "About" };
 let status = null, filter = "", page = "dashboard", titleId = "", gridAt = 0, matches = [], unplaced = [], links = [];
@@ -375,6 +451,7 @@ function renderStatus() {
     $("wizard").hidden = !guided;
     if (guided) loadWizard();
   }
+  document.body.classList.toggle("setting-up", !!s.setup && (s.editable || s.claimable) && page === "dashboard");
   $("signout").hidden = !s.editable;
   $("version").textContent = `v${s.version}`; $("about-version").textContent = `v${s.version}`; $("about-url").textContent = s.watchlink_url === "built in" ? s.metadb_url : `${s.metadb_url} (matcher: ${s.watchlink_url})`;
   for (const id of ["sync", "preview"]) {
@@ -663,9 +740,9 @@ async function loadConfig() {
   try { $("configtext").value = loaded = (await api("/api/config")).text; $("configtext").disabled = false; $("save").disabled = false; $("confignote").textContent = ""; }
   catch (err) { $("savemsg").className = "msg bad"; $("savemsg").textContent = err.message; }
 }
-// First-time setup, a button per step (wizard.py). `w` holds what was picked here but isn't on the bot yet.
-const w = { kind: null, shown: null, timer: null };
-const field = (label, attrs) => h("label", {}, label, h("input", { required: true, ...attrs }));
+// First-time setup, a button per step (wizard.py), and later Settings → Apps, which has the connecting step alone. `w` holds what was picked here but isn't on the bot yet.
+const w = { kind: null, shown: null, timer: null, typed: {}, more: false };
+const field = (label, attrs, hint) => h("label", {}, label, h("input", { required: true, ...attrs }), hint ? h("small", {}, hint) : null);
 const button = (text, onclick, primary = true) => h("button", { class: primary ? "btn primary" : "btn", type: "button", onclick }, text);
 function form(kids, submit) {
   return h("form", { class: "form", onsubmit: (ev) => { ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); act(() => submit(f), ev.target); } }, ...kids);
@@ -690,44 +767,88 @@ const again = (url) => h("p", { class: "muted" }, "No new tab? ", h("a", { href:
 async function loadWizard() {
   let s = null;
   if (status.editable) { try { s = await api("/api/setup"); } catch { return; } }
-  const connected = !!s && !!s.link.profiles[0] && s.link.profiles[0].connected;
-  const step = !s ? 0 : !connected ? 1 : s.server.status !== "ready" ? 2 : 3;
+  const connected = !!s && !!s.link.profiles[0] && s.link.profiles[0].connected, adding = !status.setup, ready = !!s && s.server.status === "ready";
+  const step = adding ? (ready ? 4 : 2) : !s ? 0 : !connected ? 1 : ready ? 3 : 2;
+  $(adding ? "apps" : "setup").insertBefore($("wizard"), adding ? null : $("setup-hand"));
+  $("wizard").hidden = false;
+  if (ready) { w.kind = null; w.typed = {}; }  // that one's done: what comes next starts at the list
   const waiting = (step === 1 && s.link.status === "waiting") || (step === 2 && s.server.status === "waiting");
   clearTimeout(w.timer);
   if (waiting) w.timer = setTimeout(loadWizard, 2000);
-  const now = JSON.stringify([step, w.kind, s]);
+  const now = JSON.stringify([step, w.kind, w.more, s]);
   if (now === w.shown) return;  // unchanged: don't touch what's being typed
   w.shown = now;
-  $("w-steps").replaceChildren(...["Password", "MetaDB", "Media server", "Import"].map((t, i) =>
-    h("li", { class: i < step ? "done" : null, "aria-current": i === step ? "step" : null }, `${i < step ? "✓" : `${i + 1}.`} ${t}`)));
+  $("w-steps").replaceChildren(...["Choose a password", "Connect MetaDB", "Pick where you watch", "Choose what to import"].map((t, i) =>
+    h("li", { class: i < step ? "done" : null, "aria-current": i === step ? "step" : null }, t)));
+  const kind = step < 2 ? null : w.kind || (s.server.status !== "idle" && s.server.type);
+  document.body.style.setProperty("--stage", kind ? LOOKS[kind][0] : "");
+  $("w-wire").className = `wire${connected ? " on" : ""}${waiting ? " going" : ready ? " made" : ""}`;
+  $("w-wire").replaceChildren(kind ? mark(kind) : h("span", { class: "mark none" }), h("i"), $("brandmark").cloneNode(true));
+  $("w-wire").lastChild.removeAttribute("id");
   $("w-msg").textContent = (step === 1 && s.link.status === "failed" && s.link.error) || (step === 2 && s.server.error) || "";
-  $("w-body").replaceChildren(...[stepPassword, stepMetaDB, stepServer, stepImport][step](s));
+  $("w-body").replaceChildren(...[stepPassword, stepMetaDB, stepServer, stepImport, stepAdd][step](s).filter(Boolean));
 }
-const stepPassword = () => [h("h3", {}, "Choose a password"), h("p", { class: "muted" }, "It keeps others on your network out of this page."),
-  form([field("Password", { type: "password", name: "password", minlength: 8, maxlength: 200, autocomplete: "new-password" }), h("button", { class: "btn primary" }, "Continue")],
+const mark = (k) => h("span", { class: "mark", style: `--c:${LOOKS[k][0]}`, "aria-hidden": "true" }, SERVERS[k].slice(0, 2));
+const codeBox = (code) => h("p", { class: "code" }, ...[...code].map((c) => h("span", { class: c === "-" ? "dash" : null }, c)));
+const way = (title, what, onclick, first) => h("button", { class: first ? "way first" : "way", type: "button", onclick }, h("b", {}, title), h("small", {}, what));
+const stepPassword = () => [h("h3", {}, "Choose a password"), h("p", { class: "muted" }, "Watchlink brings what you watch to MetaDB. The password keeps others on your network out of it."),
+  form([field("Password", { type: "password", name: "password", minlength: 8, maxlength: 200, autocomplete: "new-password" }), h("button", { class: "btn primary" }, "Set the password")],
     async (f) => { await post("/api/setup/password", f); await refresh(); })];
 const stepMetaDB = (s) => s.link.status === "waiting"
-  ? [h("h3", {}, "Allow it on MetaDB"), h("p", { class: "muted" }, "Check that MetaDB shows this code, then press Allow. This page goes on by itself."), h("p", { class: "code" }, s.link.code), again(s.link.url), button("Start over", () => act(connectFirst), false)]
+  ? [h("h3", {}, "Allow it on MetaDB"), h("p", { class: "muted" }, "Check that MetaDB shows this code, then press Allow. This page goes on by itself."), codeBox(s.link.code), again(s.link.url), button("Start over", () => act(connectFirst), false)]
   : [h("h3", {}, "Connect your MetaDB account"), h("p", { class: "muted" }, "What you watch is saved there. No account yet? You can make one on the page that opens."), button("Connect MetaDB", () => act(connectFirst))];
 function stepServer(s) {
-  const v = s.server, change = (kind) => { w.kind = kind; act(() => post("/api/setup/again")); };
-  if (v.status === "waiting") return [h("h3", {}, "Sign in with Plex"), h("p", { class: "muted" }, "Sign in on the page that opened. This page goes on by itself."), again(v.url), button("Pick another server", () => change(null), false)];
+  const v = s.server, change = (kind) => { w.kind = kind; w.typed = {}; act(() => post("/api/setup/again")); };
+  const app = SERVERS[v.type], open = v.url && h("p", {}, h("a", { class: "btn primary", style: "text-decoration:none", href: v.url, target: "_blank", rel: "noopener" }, `Open ${app}`));
+  if (v.status === "waiting" && v.type !== "plex") return [h("h3", {}, v.url ? `Allow it on ${app}` : `Checking ${app}…`), h("p", { class: "muted" }, v.url ? "Sign in there and enter or check this code. This page goes on by itself." : "A long history can take a minute."),
+    v.code ? codeBox(v.code) : null, open, button("Cancel", () => change(null), false)];
+  if (v.status === "choose" && v.type !== "plex") return [h("h3", {}, v.question), open,
+    h("div", { class: "choices" }, ...v.servers.map((x) => button(x.name, () => act(() => post("/api/setup/server", { id: x.id })), !open))), button("Cancel", () => change(null), false)];
+  if (v.status === "waiting") return [h("h3", {}, "Sign in with Plex"), h("p", { class: "muted" }, "Sign in on the page that opened. This page goes on by itself."), again(v.url), button("Pick another app", () => change(null), false)];
   if (v.address_for) return [h("h3", {}, "Where is your Plex server?"),
-    form([field("Address", { type: "url", name: "address", placeholder: "http://192.168.1.10:32400" }), h("button", { class: "btn primary" }, "Connect")], (f) => post("/api/setup/server", { id: v.address_for, ...f })), button("Back", () => change(null), false)];
+    form([field("Address", { type: "url", name: "address", placeholder: "http://192.168.1.10:32400" }), h("button", { class: "btn primary" }, "Connect")], (f) => post("/api/setup/server", { id: v.address_for, ...f })), button("Pick another app", () => change(null), false)];
   if (v.status === "choose") return [h("h3", {}, "Which Plex server?"), h("div", { class: "choices" }, ...v.servers.map((x) => button(x.name, () => act(() => post("/api/setup/server", { id: x.id })))))];
+  const { form: asked, page: where } = s.apps[w.kind] || {};
+  if (asked) return [h("h3", {}, `Connect ${SERVERS[w.kind]}`), where ? h("p", {}, h("a", { href: where, target: "_blank", rel: "noopener" }, `Get it on ${new URL(where).host}`)) : null,
+    form([...asked.map((f) => field(f.required ? f.label : `${f.label} (optional)`, { name: f.key, type: f.key === "url" ? "url" : f.key === "password" ? "password" : "text", autocomplete: "off", required: f.required, value: w.typed[f.key] }, f.hint)),
+      h("button", { class: "btn primary" }, "Connect")], (f) => { w.typed = { ...f, password: "" }; return post("/api/setup/server", { ...f, type: w.kind }); }), button("Pick another app", () => change(null), false)];
   if (w.kind) return [h("h3", {}, `Sign in to ${SERVERS[w.kind]}`), h("p", { class: "muted" }, "With your own account there. The password isn't kept."),
     form([field("Address", { type: "url", name: "url", placeholder: "http://192.168.1.10:8096" }), field("User name", { type: "text", name: "user", autocomplete: "off" }),
-      field("Password", { type: "password", name: "password", autocomplete: "off", required: false }), h("button", { class: "btn primary" }, "Sign in")], (f) => post("/api/setup/server", { type: w.kind, ...f })), button("Back", () => change(null), false)];
-  return [h("h3", {}, "Connect your media server"), h("p", { class: "muted" }, "Where do you watch? You can add more later under Settings."),
-    h("div", { class: "choices" }, button("Sign in with Plex", () => act(plexLogin)), ...["jellyfin", "emby", "silo"].map((k) => button(SERVERS[k], () => change(k), false)))];
+      field("Password", { type: "password", name: "password", autocomplete: "off", required: false }), h("button", { class: "btn primary" }, "Sign in")], (f) => post("/api/setup/server", { type: w.kind, ...f })), button("Pick another app", () => change(null), false)];
+  const has = new Set(status.setup ? [] : status.profiles.flatMap((p) => p.sources.map((x) => x.type)));
+  const pick = (k) => h("button", { class: "app", type: "button", "data-app": k, style: `--c:${LOOKS[k][0]}`, onclick: () => k === "plex" ? act(plexLogin) : change(k) }, mark(k),
+    h("span", {}, h("b", {}, SERVERS[k]), has.has(k) ? h("small", { class: "yes" }, "✓ Connected") : h("small", {}, LOOKS[k][1])));
+  // Four big ones first; the other 17 on request, so nobody has to read a list of 21 to find Plex. Settings shows them all.
+  const { "Media servers": servers, ...others } = APPS, list = h("div", {}, ...Object.entries(others).map(([group, apps]) => h("div", { class: "group-of" }, h("h4", {}, group), h("div", { class: "apps" }, ...Object.keys(apps).map(pick)))));
+  const find = (ev) => list.querySelectorAll(".group-of").forEach((g) => {
+    const shown = [...g.querySelectorAll(".app")].filter((b) => !(b.hidden = !SERVERS[b.dataset.app].toLowerCase().includes(ev.target.value.trim().toLowerCase())));
+    g.hidden = !shown.length;
+  });
+  const names = Object.values(others).flatMap(Object.keys);
+  return [status.setup ? h("h3", {}, "Where do you watch?") : null, h("p", { class: "muted" }, status.setup ? "Pick one to start with. You can add the rest later." : "Pick one to connect it. Pick a connected one to sign in again or change it."),
+    h("div", { class: "tiles" }, ...Object.keys(servers).map(pick)),
+    ...(status.setup && !w.more ? [h("button", { class: "more", type: "button", onclick: () => { w.more = true; loadWizard(); } }, h("span", { class: "marks" }, ...names.slice(0, 3).map(mark)),
+      h("span", {}, h("b", {}, "Another player or tracker"), h("small", {}, `${names.slice(0, 3).map((k) => SERVERS[k]).join(", ")}, SIMKL, AniList and ${names.length - 5} more`)))]
+      : [h("input", { class: "find", type: "search", placeholder: "Find an app", "aria-label": "Find an app", oninput: find }), list])];
 }
+const connectedTo = (v) => h("p", { class: "msg good", style: "margin-left:0" }, `Connected to ${SERVERS[v.type]}${v.name ? `: ${v.name}` : ""}`);
+const stepAdd = (s) => [connectedTo(s.server), h("h3", {}, status.profiles.length > 1 ? "Whose is it?" : "Add it to Watchlink?"), h("p", { class: "muted" }, "It starts syncing right away."),
+  h("div", { class: "choices" }, ...status.profiles.map((p, i) => button(status.profiles.length > 1 ? p.name : "Add it", () => act(async () => {
+    if (!mayReload()) return;
+    await post("/api/setup/add", { profile: i }); await refresh(); loadConfig();
+  }))), button("Cancel", () => act(() => post("/api/setup/again")), false))];
 function stepImport(s) {
   const start = (v) => act(async () => { await post("/api/setup/finish", { import: v }); clearTimeout(w.timer); await refresh(); });
-  return [h("p", { class: "msg good", style: "margin-left:0" }, `Connected to ${SERVERS[s.server.type]}: ${s.server.name}`), h("h3", {}, "What should it bring in?"),
-    h("p", { class: "muted" }, "New plays always sync from now on. This is about what you've already watched."),
-    h("div", { class: "choices" }, button("Everything I've watched", () => start("all")), button("Only new plays", () => start("none"), false)),
+  return [connectedTo(s.server), h("h3", {}, "What should it bring in?"),
+    h("p", { class: "muted" }, "New plays always sync. This is about what you've already watched."),
+    h("div", { class: "ways" }, way("Everything I've watched", "Your whole history, each play on the day you watched it.", () => start("all"), true), way("Only new plays", "Skip the past and start from now.", () => start("none"))),
     form([field("Or since a date", { type: "date", name: "since" }), h("button", { class: "btn" }, "Import since then")], async (f) => { await post("/api/setup/finish", { import: f.since }); await refresh(); }),
-    button("Use another media server", () => act(() => post("/api/setup/again")), false)];
+    button("Use something else", () => act(() => post("/api/setup/again")), false)];
+}
+
+function loadApps() {
+  $("apps").hidden = !status || !status.editable || !!status.setup;
+  if (!$("apps").hidden) loadWizard();
 }
 
 // Connecting a profile to MetaDB: a tab opens on its approval page, and this waits for the answer.
@@ -746,8 +867,9 @@ async function loadConnect() {
   if (connecting && s.status !== "waiting") { clearInterval(connecting); connecting = null; if (s.status === "connected") { refresh(); if (page === "settings") loadConfig(); } }
   else if (!connecting && s.status === "waiting") connecting = setInterval(loadConnect, 2000);
 }
+const mayReload = () => $("configtext").value === loaded || $("configtext").disabled || confirm("Your unsaved changes to config.toml will be lost. Connect anyway?");
 async function connect(i) {
-  if ($("configtext").value !== loaded && !$("configtext").disabled && !confirm("Your unsaved changes to config.toml will be lost. Connect anyway?")) return;
+  if (!mayReload()) return;
   try { await openTab(async () => (await post("/api/connect", { profile: i })).url); await loadConnect(); }
   catch (err) { $("connectmsg").className = "msg bad"; $("connectmsg").textContent = err.message; }
 }
@@ -768,7 +890,7 @@ function show() {
   document.querySelectorAll("main section").forEach((s) => { s.hidden = s.dataset.page !== (LIBRARY[page] ? "library" : page); });
   document.querySelectorAll(".side nav a").forEach((a) => { if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   setMenu(false);
-  refresh().then(() => { if (page === "settings") { loadConfig(); loadConnect(); } });  // after it: they need to know if this is signed in
+  refresh().then(() => { if (page === "settings") { loadConfig(); loadConnect(); loadApps(); } });  // after it: they need to know if this is signed in
 }
 function setMenu(open) { document.body.classList.toggle("open", open); $("menu").setAttribute("aria-expanded", String(open)); }
 $("menu").addEventListener("click", () => setMenu(!document.body.classList.contains("open")));

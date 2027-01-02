@@ -12,9 +12,7 @@ The container runs `python bot.py` and keeps syncing. These options change that:
 | `--once` | Run one sync, then exit. No web UI |
 | `--dry-run` | Show what would be sent, and send nothing |
 | `--once --dry-run` | One dry run, then exit: the safest first test |
-| `connect simkl` | Sign in to SIMKL once, and print the lines for the config |
-| `connect tmdb` | Sign in to TMDB once |
-| `connect stremio` | Sign in to Stremio once |
+| `connect simkl` | Connect SIMKL, or any other [player or tracker](../configuration/players-and-trackers.md), and save it in the config. The web UI does the same under Settings → Apps |
 
 ## Examples
 

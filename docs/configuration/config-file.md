@@ -60,7 +60,7 @@ Each `[[profiles.sources]]` block under a profile is one place to read from. Ind
 `type` says which kind. Each kind's settings are on its page:
 
 * `plex`, `jellyfin`, `emby`, `silo`: [Media servers](media-servers.md)
-* `tautulli`, `tracearr`, `kodi`, `stremio`, `simkl`, `anilist`, `myanimelist`, `kitsu`, `mdblist`, `tmdb`, `publicmetadb`, `flicklist`: [Players and trackers](players-and-trackers.md)
+* `tautulli`, `tracearr`, `kodi`, `stremio`, `simkl`, `anilist`, `myanimelist`, `kitsu`, `mdblist`, `tmdb`, `publicmetadb`, `flicklist`, `tofa`, `floppy`, `scrob`, `punchplay`, `nuvio`: [Players and trackers](players-and-trackers.md)
 
 ## Keeping keys out of the file
 

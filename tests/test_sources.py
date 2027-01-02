@@ -221,6 +221,122 @@ class Sources(unittest.TestCase):
         self.assertEqual(brief(items), [("watched", "movie", None, None, None, "2025-01-01"), ("watched", "tv", 1, 1, None, "2025-01-02"),
                                         ("rating", "tv", None, None, 9.0, "2025-01-03"), ("watchlist", "movie", None, None, None, "2025-01-04")])
 
+    def test_tofa(self):
+        state = {"items": [{"media_file_id": "f1", "completed": True, "completed_at": "2026-11-02T00:00:00Z"},
+                           {"media_file_id": "f2", "completed": True, "completed_at": None, "last_watched_at": "2026-11-03T00:00:00Z"},
+                           {"media_file_id": "f3", "completed": True, "completed_at": "2020-01-01T00:00:00Z"}], "next_after": None}
+        files = {"1": [{"items": [{"media_file_id": "f9", "media_type": "movie"}], "next_after": "f9"},
+                       {"items": [{"media_file_id": "f1", "media_type": "movie", "title": "Heat", "tmdb_id": 949, "imdb_id": "tt0113277", "tvdb_id": None},
+                                  {"media_file_id": "f3", "media_type": "movie", "title": "Old", "tmdb_id": 1}], "next_after": None}],
+                 "2": [{"items": [{"media_file_id": "f2", "media_type": "tv", "title": "Andor", "tmdb_id": 83867, "season_number": 1, "episode_number": 4, "tmdb_episode_id": 7}], "next_after": None}]}
+        items, seen = self.run_source("tofa", {"url": "http://tofa:1/", "api_key": "k"}, [
+            ("/users/me/watch-state", state), ("/users/me/watchlist", {"items": [{"media_type": "movie", "tmdb_id": 11645, "title": "Ran", "year": 1985, "added_at": "2026-11-04T00:00:00Z"}], "total_pages": 1}),
+            ("/api/v1/libraries", [{"id": "1", "media_type": "movie"}, {"id": "2", "media_type": "tv"}, {"id": "3", "media_type": "other"}]),
+            ("/media/files", lambda u, p, b: files[p["library_id"]][1 if p.get("after") else 0])], since=T("2026-01-01"), undated=False)
+        self.assertEqual(brief(items), [("watched", "movie", None, None, None, "2026-11-02"), ("watched", "tv", 1, 4, None, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+        self.assertEqual((items[0]["ids"], items[1]["numbering"]), ({"tmdb": "949", "imdb": "tt0113277"}, "tmdb"))
+
+    def test_floppy(self):
+        pages = [{"results": [{"media_type": "episode", "source": "tvdb", "media_id": "81189", "ids": {"tmdb": "1396"}, "season_number": 1, "episode_number": 2, "watched": True, "watched_at": "2026-11-02T00:00:00Z"},
+                              {"media_type": "movie", "source": "tmdb", "media_id": "949", "ids": {}, "watched": False, "watched_at": None}], "has_more": True, "after": "x"},
+                 {"results": [{"media_type": "movie", "source": "tmdb", "media_id": "11645", "ids": {}, "watched": True, "watched_at": None},
+                              {"media_type": "game", "source": "igdb", "media_id": "1", "watched": True, "watched_at": None}], "has_more": False, "after": None}]
+        entry = lambda kind, src, mid, **more: {"item": {"media_type": kind, "source": src, "media_id": mid, "title": "T", "ids": {}}, "created_at": "2026-11-05T00:00:00Z", **more}  # noqa: E731
+        routes = [("/sync/bootstrap", {"snapshots": {"watched": "/api/v1/sync/snapshot/?context=c&resource=watched"}}), ("/sync/snapshot", lambda u, p, b: pages[1 if p.get("after") else 0]),
+                  ("rated", {"results": [entry("tv", "tmdb", "1396", score=9.0, scored_at="2026-11-03T00:00:00Z"), entry("movie", "tmdb", "949", score=7.5, scored_at=None), entry("book", "x", "1", score=5)], "pagination": {"next": None}}),
+                  ("status", {"results": [entry("movie", "tmdb", "550"), entry("anime", "mal", "1")], "pagination": {"next": None}})]
+        items, _ = self.run_source("floppy", {"url": "http://f", "api_key": "k"}, routes)
+        self.assertEqual(brief(items), [("watched", "tv", 1, 2, None, "2026-11-02"), ("watched", "movie", None, None, None, None), ("rating", "tv", None, None, 9.0, "2026-11-03"),
+                                        ("rating", "movie", None, None, 7.5, None), ("watchlist", "movie", None, None, None, "2026-11-05")])
+        self.assertEqual((items[0]["ids"], items[0]["numbering"], items[3]["key"]), ({"tvdb": "81189", "tmdb": "1396"}, "tvdb-default", "rating:tmdb:movie:949"))
+
+    def test_scrob(self):
+        show = {"type": "episode", "show_title": "Andor", "show_tmdb_id": 83867, "season_number": 1, "episode_number": 4}
+        pages = {1: {"results": [{"media": {**show}, "watched_at": "2026-11-02T00:00:00+00:00"}, {"media": {"type": "movie", "title": "Heat", "tmdb_id": 949, "release_date": "1995-12-15"}, "watched_at": "2020-01-01T00:00:00"}], "total_pages": 3}}
+        routes = [("/api/proxy/history", lambda u, p, b: pages[p["page"]]),
+                  ("/ratings", {"results": [{"media": {"type": "series", "title": "Andor", "tmdb_id": 83867}, "season_number": None, "episode_order": None, "rating": 9.0, "rated_at": "2026-11-03T00:00:00"},
+                                            {"media": {"type": "series", "title": "Andor", "tmdb_id": 83867}, "season_number": 1, "episode_order": None, "rating": 2.0, "rated_at": "2026-11-03T00:00:00"}]}),
+                  ("/lists/watchlist", {"id": 7}), ("/lists/7", {"items": [{"added_at": "2026-11-04T00:00:00", "media": {"type": "movie", "title": "Ran", "tmdb_id": 11645, "season_number": None}}]})]
+        items, seen = self.run_source("scrob", {"url": "http://s:7330", "api_key": "k"}, routes, since=T("2026-01-01"), undated=False)  # page 2 isn't asked for
+        self.assertEqual(brief(items), [("watched", "tv", 1, 4, None, "2026-11-02"), ("rating", "tv", None, None, 9.0, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
+    def test_punchplay(self):
+        refreshed = []
+
+        def refresh(url, params, body):
+            refreshed.append(body["refresh_token"])
+            return {"access_token": "a", "refresh_token": f"r{len(refreshed)}", "expires_in": 3600}
+        ep = {"type": "episode", "tmdbId": 5, "showTmdbId": 37854, "title": "One Piece", "season": 1, "episode": 62, "sourceSeason": 2, "sourceEpisode": 62, "watchedAt": "2026-11-02T00:00:00Z"}
+        routes = [("/auth/refresh", refresh),
+                  ("/me/history", lambda u, p, b: {"items": [{"type": "movie", "tmdbId": 949, "title": "Heat", "year": 1995, "watchedAt": "2026-11-09T00:00:00Z", "dateUnknown": True}], "nextCursor": None} if p.get("cursor") else {"items": [ep], "nextCursor": "c"}),
+                  ("/me/ratings", {"items": [{"kind": "show", "tmdbId": 1396, "title": "Breaking Bad", "year": 2008, "rating": 9, "ratedAt": "2026-11-03T00:00:00Z"}], "hasMore": False}),
+                  ("/me/watch-status", {"items": [{"kind": "movie", "tmdbId": 11645, "title": "Ran", "year": 1985, "updatedAt": "2026-11-04T00:00:00Z"}], "hasMore": False})]
+        src = {"client_id": "c", "refresh_token": "first"}
+        with mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"), mock.patch.dict(sources.ACCESS, clear=True):
+            items, _ = self.run_source("punchplay", src, routes)
+            self.run_source("punchplay", src, routes)  # the same access token still works
+            sources.ACCESS.clear()  # a restart, or an hour later
+            self.run_source("punchplay", src, routes)
+            self.assertEqual(oct(os.stat(sources.TOKENS_FILE).st_mode)[-3:], "600")
+        self.assertEqual(refreshed, ["first", "r1"], "each refresh uses the newest sign-in")
+        self.assertEqual(brief(items), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "movie", None, None, None, None), ("rating", "tv", None, None, 9.0, "2026-11-03"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
+    def test_nuvio(self):
+        rows = [{"content_id": "tt0388629", "content_type": "series", "title": "One Piece - S2E62", "season": 2, "episode": 62, "watched_at": 1793577600000},
+                {"content_id": "tt0388629", "content_type": "series", "title": "One Piece", "season": None, "episode": None, "watched_at": 1793577600000},  # the whole show, marked
+                {"content_id": "kitsu:12", "content_type": "series", "title": "S1E5", "season": None, "episode": 5, "watched_at": 1793577600000}]
+        film = {"content_id": "tmdb:949", "content_type": "movie", "title": "Heat", "watched_at": 1793664000000}
+        library = [{"content_id": "tt0089881", "content_type": "movie", "name": "Ran", "release_info": "1985", "added_at": 1793750400000},
+                   {"content_id": "tt0903747", "content_type": "series", "name": "Breaking Bad", "status": "watching", "added_at": 1793750400000}]
+        asked = []
+
+        def history(url, params, body):
+            asked.append((body["p_profile_id"], body["p_page"]))
+            return [film] * 500 if body["p_page"] == 1 else rows
+        routes = [("grant_type=refresh_token", {"access_token": "a", "refresh_token": "r1", "expires_in": 604800}), ("sync_pull_watched_items", history), ("sync_pull_library", library)]
+        with mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"), mock.patch.dict(sources.ACCESS, clear=True):
+            items, _ = self.run_source("nuvio", {"refresh_token": "first", "profile": "2"}, routes)
+        self.assertEqual(asked, [(2, 1), (2, 2)])
+        self.assertEqual((items[0]["ids"], items[0]["name"]), ({"tmdb": "949"}, "Heat"))
+        self.assertEqual([(i["ids"], i["name"], i.get("numbering")) for i in items[500:]], [({"imdb": "tt0388629"}, "One Piece", None), ({"kitsu": "12"}, None, "anidb"), ({"imdb": "tt0089881"}, "Ran", None)])
+        self.assertEqual(brief(items[500:]), [("watched", "tv", 2, 62, None, "2026-11-02"), ("watched", "tv", 1, 5, None, "2026-11-02"), ("watchlist", "movie", None, None, None, "2026-11-04")])
+
+    def connect(self, service, given, routes, picked=None):
+        shown = []
+        call, _ = answers(routes)
+        with mock.patch.object(sources, "call", call), mock.patch.dict(sources.ACCESS, clear=True), mock.patch.object(sources, "TOKENS_FILE", f"{tempfile.mkdtemp()}/tokens.json"):
+            src = sources.connect(service, given, lambda url, code: shown.append((url, code)), lambda q, options, url=None: shown.append((url, options)) or picked, lambda s: None)
+        return src, shown
+
+    def test_connect(self):
+        """What's typed in, or the sign-in's answer, as it goes into config.toml, once the app has answered."""
+        src, _ = self.connect("tautulli", {"url": " http://t:8181/ ", "api_key": " k "}, [("get_history", {"response": {"result": "success", "data": {"data": []}}})])
+        self.assertEqual(src, {"type": "tautulli", "url": "http://t:8181", "api_key": "k", "user": ""})
+        session = ("auth/v1/token", {"access_token": "a", "refresh_token": "r"})
+        src, shown = self.connect("nuvio", {"email": "a@b.c", "password": " secret "}, [session, ("sync_pull_profiles", [{"profile_index": 1, "name": "Jay"}, {"profile_index": 2, "name": "Sam"}]), ("sync_pull", [])], "2")
+        self.assertEqual((src, shown), ({"type": "nuvio", "profile": "2", "refresh_token": "r"}, [(None, {"1": "Jay", "2": "Sam"})]))
+        pins = iter([{}, {"access_token": "t"}])
+        src, shown = self.connect("simkl", {"client_id": "c"}, [("/oauth/pin/", lambda u, p, b: next(pins)), ("/oauth/pin", {"user_code": "ABC"}), ("simkl", {})])
+        self.assertEqual((src, shown), ({"type": "simkl", "client_id": "c", "access_token": "t"}, [("https://simkl.com/pin", "ABC")]))
+        src, _ = self.connect("tmdb", {"read_token": "r"}, [("auth/access_token", {"account_id": "u", "access_token": "t"}), ("request_token", {"request_token": "q"}), ("/4/account", {"results": [], "total_pages": 1})])
+        self.assertEqual(src, {"type": "tmdb", "account_id": "u", "access_token": "t"})
+
+    def test_connect_says_what_is_wrong(self):
+        def fail(e):
+            def reply(*_):
+                raise e
+            return reply
+        typed = {"url": "http://t", "api_key": "k"}
+        for given, error, said in ((typed, sources.urllib.error.HTTPError("", 401, "", {}, None), "didn't accept"), (typed, sources.urllib.error.URLError("no route"), "Can't reach Tautulli"),
+                                   (typed, json.JSONDecodeError("", "<html>", 0), "didn't answer like Tautulli"), (typed, KeyError("x"), "didn't answer like Tautulli"),
+                                   ({"url": "file:///etc/passwd", "api_key": "k"}, None, "address looks like"), ({"url": "http://t"}, None, "Fill in: API key")):
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                self.connect("tautulli", given, [("t", fail(error))])
+
+    def test_forms(self):
+        for service in sources.NEEDS:
+            self.assertTrue(sources.form(service) and sources.NAMES[service] and sources.FETCH[service])
+
 
 class Sending(unittest.TestCase):
     """bot.sync_profile with a source's items: undated ones go once, and the first pass of import = "none" sends none."""

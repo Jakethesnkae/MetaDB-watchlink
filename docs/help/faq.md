@@ -36,6 +36,10 @@ It stays on MetaDB. Watchlink only adds.
 
 No. Ratings come from Kodi and the trackers. See [Players and trackers](../configuration/players-and-trackers.md).
 
+## Why does a two-episode file count as one on Plex?
+
+Plex lists each part as its own episode, so each counts when Plex logs it. On Jellyfin, Emby and Silo, both count at once.
+
 ## Why do imported ratings show today's date on MetaDB?
 
 MetaDB's API dates a rating, and a watchlist entry, when it's saved. Plays keep their own dates.
