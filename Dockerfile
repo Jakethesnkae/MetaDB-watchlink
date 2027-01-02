@@ -4,7 +4,7 @@ WORKDIR /src
 COPY server/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /watchlink-server .
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 WORKDIR /app
 COPY bot.py sources.py ui.py link.py wizard.py ui.html login.html config.example.toml ./
 COPY --from=server /watchlink-server /app/watchlink-server
